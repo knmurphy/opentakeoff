@@ -480,7 +480,9 @@ space (Slice A panel / Slice B sheet), never the plan placement.
   wall-elevation sheet — canvas view, gallery, annotate, export.
 - **Slice C — developed elevation:** per-wall panels with corner breaks, for the preview
   and the sheet (§6).
-- **M11+:** openings/niches (holes), base courses, wet-membrane, 3D.
+- **M11+:** openings/niches (holes), base courses, wet-membrane, 3D. M11a (openings) is
+  designed in `docs/superpowers/specs/2026-11-18-wall-tile-openings.md`, which lifts the
+  hole-free boundary in §3.4/§11.9.
 
 Each slice is its own plan → SDD/TDD → adversarial review, landing on
 `feat/tile-patterning`. No PR/merge — upstream submission comes after the whole tile
