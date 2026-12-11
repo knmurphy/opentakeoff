@@ -4,7 +4,7 @@
 // Two lines are drawn instead. Authorship: re-saving over our OWN earlier export overwrites silently (fix a
 // condition, export again, same path); anything else is refused until the caller says overwrite: true. Location
 // (app/confinement.js, the same rule the readers pass): a path can arrive in text inside a received file, so
-// hidden (dot-prefixed) paths and autostart folders under the home folder are refused outright, whatever
+// hidden (dot-prefixed) paths and startup folders under the home folder are refused outright, whatever
 // overwrite says — unless the person set OPENTAKEOFF_MCP_ROOT, which confines every read and write to that folder.
 //
 // Authorship: a ledger of the SHA-256 of every file this server wrote (~/.opentakeoff/mcp-writes.json) — it
@@ -13,7 +13,7 @@
 // comment, a JSON export whose schema is opentakeoff.*), so a file from either server is known as ours.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { homeDir } from "./discovery.js";
 import { assertAllowed } from "./confinement.js";
 
@@ -25,7 +25,7 @@ export class UnsafeWrite extends Error {}
 
 export const OVERWRITE_DESC = "Replace the file at save_to even when it is not an OpenTakeoff export. Off by default: " +
   "re-saving over an earlier export of your own already overwrites without this, so you only need it to deliberately " +
-  "replace an unrelated file.";
+  "replace an unrelated file. It never lifts the file-access rule: hidden and startup folders under the home folder stay refused.";
 
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 
@@ -64,7 +64,8 @@ export async function isOwnExport(p, env = process.env) {
   try {
     const real = await realpath(p);   // the key safeWrite remembers: the resolved path
     const bytes = await readFile(real);
-    const known = (await ledger(env))[real];
+    const rows = await ledger(env);
+    const known = rows[real] ?? rows[resolve(p)];   // resolved first, the pre-upgrade lexical key second
     if (known && known.sha256 === sha(bytes)) return true;
     const start = bytes.subarray(0, 4096).toString("latin1");
     if (/^999\r?\nOpenTakeoff DXF export/.test(start)) return true;

@@ -9,6 +9,8 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 
+import { manifestFor } from './mcpb-manifest.mjs'
+
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const packageDir = resolve(scriptDir, '..')
 const outDir = resolve(packageDir, 'dist-mcpb')
@@ -34,36 +36,8 @@ mkdirSync(staging, { recursive: true })
 // The published-package surface, verbatim (dist/ is what npm publishes).
 cpSync(resolve(packageDir, 'dist'), staging, { recursive: true })
 
-// The MCPB manifest — version tracks package.json, always.
-writeFileSync(resolve(staging, 'manifest.json'), JSON.stringify({
-  manifest_version: '0.2',
-  name: pkg.name,
-  display_name: 'OpenTakeoff',
-  version: pkg.version,
-  description: pkg.description,
-  long_description: 'Connect Claude Desktop to the OpenTakeoff app on this computer: every tool the in-app Assistant has, with the same guards (pencil proposals, scale gate, approvals you decide in the app), sheets as resources, exports saved into your job folder, and Kentucky AI vision models and the Plan Indexer. Runs on your own Claude plan; OpenTakeoff charges nothing for it.',
-  author: { name: 'Kentucky AI', url: 'https://github.com/Kentucky-ai' },
-  repository: { type: 'git', url: 'https://github.com/Kentucky-ai/opentakeoff' },
-  homepage: 'https://opentakeoff.kentucky-ai.com',
-  documentation: 'https://github.com/Kentucky-ai/opentakeoff/blob/main/mcp/README.md',
-  license: pkg.license,
-  keywords: ['construction', 'takeoff', 'estimating', 'blueprints', 'measurement'],
-  server: {
-    type: 'node',
-    entry_point: 'index.js',
-    mcp_config: { command: 'node', args: ['${__dirname}/index.js'], env: {} },
-  },
-  compatibility: { runtimes: { node: '>=20' } },
-  // the person's file-access opt-in (app/confinement.js): the bundle asks for it by this env var's name
-  user_config: {
-    OPENTAKEOFF_MCP_ROOT: {
-      type: 'directory',
-      title: 'File access root',
-      description: 'The only folder this server reads and writes plan, takeoff and export files in. Leave it empty to let it reach the job folder wherever it is: hidden (dot-prefixed) folders and startup folders under your home folder are refused either way.',
-      required: false,
-    },
-  },
-}, null, 2) + '\n')
+// The MCPB manifest — version tracks package.json, always (scripts/mcpb-manifest.mjs, held to its wiring by tests).
+writeFileSync(resolve(staging, 'manifest.json'), JSON.stringify(manifestFor(pkg), null, 2) + '\n')
 
 // Production dependencies only, no native optionals, no lifecycle scripts.
 run('npm', ['install', '--omit=dev', '--omit=optional', '--ignore-scripts', '--no-audit', '--no-fund'], staging)

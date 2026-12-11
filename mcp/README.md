@@ -101,15 +101,23 @@ tools are listed and `list_kentucky_tools` says how to sign in.
 ## Safety
 
 - **file access**: every caller-supplied path — plan reads, uploads, export writes — passes one rule
-  ([`app/confinement.js`](app/confinement.js), `connection_status` reports it): with no root set, nothing is read or
-  written in a hidden (dot-prefixed) folder or an autostart folder (`~/Library/LaunchAgents`, the Windows Startup
-  folder) under the home folder, however the path is spelled and whatever `overwrite` says — a path can arrive in
-  text inside a received file, and those are the places a written file becomes code that runs at the next sign-in.
-  Job folders anywhere else, including iCloud and OneDrive, work as before. Set `OPENTAKEOFF_MCP_ROOT` (Claude
-  Desktop's bundle asks for it as "File access root") and every read and write stays inside that one folder, after
-  symlinks are resolved.
+  ([`app/confinement.js`](app/confinement.js); `connection_status` reports the mode): with no root set, nothing is
+  read or written in a hidden (dot-prefixed) folder or a startup folder (`~/Library/LaunchAgents`, the Windows
+  Startup and PowerShell profile folders) under the home folder — for the path as typed and as resolved, for every
+  home the host or the OS names, however the path is spelled, and whatever `overwrite` says. A path can arrive in
+  text inside a received file, and those are the places a written file becomes code that runs at the next
+  sign-in. Job folders anywhere else, including iCloud and OneDrive, work as before. Set `OPENTAKEOFF_MCP_ROOT` —
+  both Claude Desktop bundles ask for it as "File access root" (the release `.mcpb` and the app's one-click Connect
+  Claude Desktop bundle) — and every read and write stays inside that one folder after symlinks are resolved. The
+  root only narrows: the home rule still applies below it (the root's own parts, a root like
+  `~/.local/share/jobs`, are your choice), and a root holding a whole home folder is refused.
+
+  Known gaps, on purpose or unverified: a hard link to a hidden file has a non-hidden path and passes; a non-dot
+  file that a startup file sources (`.zshrc` reading `~/theme`) can be written; the Windows folders are matched by
+  path, not tested on Windows itself.
 - **safewrite**: an export saved with `save_to` overwrites only a file this server wrote (a SHA-256 ledger, plus the
-  open-source server's PDF/DXF/JSON stamps); anything else needs `overwrite: true`.
+  open-source server's PDF/DXF/JSON stamps); anything else needs `overwrite: true` — which never lifts the
+  file-access rule above.
 - **seed too common**: `propose_symbol_count` refuses a small seed (< 40 segments) that clears > 50 placements
   unless you pass `variant_guard`, `exclude` rects or a bigger seed (enforced in the app, for the Assistant too).
 - **scale warnings**: a proposal whose region has a scale note disagreeing with the sheet's scale comes back with

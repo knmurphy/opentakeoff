@@ -68,7 +68,9 @@ Every tool runs through the app's own guards — the same ones the in-app Assist
 - **Seed too common.** \`propose_symbol_count\` refuses a small seed (under 40 segments) that clears more than 50
   placements unless you pass \`variant_guard\`, \`exclude\` rects, or a larger seed.
 - **Files.** An export saved with \`save_to\` never overwrites a file this server did not write unless you pass
-  \`overwrite: true\`.
+  \`overwrite: true\` — and no path lands in a hidden (dot-prefixed) folder or a startup folder under the person's
+  home folder, reads included, however it is spelled. \`connection_status\` says the file-access mode; the person can
+  set \`OPENTAKEOFF_MCP_ROOT\` to hold every read and write to one folder.
 - **Estimate revisions.** An estimate write carries the revision this session last read; a person's change in between
   conflicts (409) instead of being overwritten — read again, then decide.`,
   },

@@ -186,7 +186,10 @@ def test_the_generated_extension_runs_this_apps_server_and_holds_no_token(tmp_pa
     srv = m["server"]
     assert srv["type"] == "node" and srv["entry_point"] == "server/index.js"
     assert srv["mcp_config"] == {"command": NODE, "args": ["${__dirname}/server/index.js"],
-                                 "env": {"OPENTAKEOFF_APP_SERVER": entry}}
+                                 "env": {"OPENTAKEOFF_APP_SERVER": entry,
+                                         "OPENTAKEOFF_MCP_ROOT": "${user_config.OPENTAKEOFF_MCP_ROOT}"}}
+    root = m["user_config"]["OPENTAKEOFF_MCP_ROOT"]                       # the file-access opt-in the bundle offers
+    assert root["type"] == "directory" and root["required"] is False and root["default"] == ""
     assert json.dumps(entry) in loader                              # quoted for JS, spaces and backslashes kept
     assert "token" not in json.dumps(m).lower() and "agent_token" not in loader
 

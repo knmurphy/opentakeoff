@@ -180,7 +180,7 @@ async function notAPdf(p) {
     fh = await open(p, "r");
     const head = Buffer.alloc(1024);
     const { bytesRead } = await fh.read(head, 0, 1024, 0);
-    if (!head.subarray(0, bytesRead).toString("latin1").startsWith("%PDF-")) return `load_plan: ${path.basename(p)} is not a PDF (no %PDF header at the start of the file). Nothing was created.`;
+    if (!head.subarray(0, bytesRead).includes("%PDF-")) return `load_plan: ${path.basename(p)} is not a PDF (no %PDF header). Nothing was created.`;
     return "";
   } catch (e) {
     return e?.code === "ENOENT" ? `load_plan: no file at ${p}. Nothing was created; pass the path of a plan PDF on this computer.`
@@ -1686,12 +1686,14 @@ export async function runOs(name, args, ctx) {
       // only a takeoff file: anything else (an estimate-line export, a report) was accepted and added nothing, with no
       // error (Michael 2026-12-03)
       if (!isCanvasFile(doc)) {
-        const got = doc && typeof doc === "object" && !Array.isArray(doc) ? doc.schema : undefined;
+        // a schema name of ours is named back; any other text from the file stays in the file
+        const got = doc && typeof doc === "object" && !Array.isArray(doc) && typeof doc.schema === "string"
+          && /^opentakeoff\.[\w.-]{1,40}$/.test(doc.schema) ? doc.schema : undefined;
         return ctx.fail(`${path.basename(String(a.path))} is not a takeoff file: expected schema "${TAKEOFF_SCHEMA}"` +
           `${got ? `, got "${got}"` : " (it has no schema)"}. Nothing was imported. export_takeoff (json, or no format) writes one.`);
       }
-      const conds = Array.isArray(doc.conditions) ? doc.conditions : [];
       const shapes = Array.isArray(doc.shapes) ? doc.shapes : [];
+      const conds = Array.isArray(doc.conditions) ? doc.conditions : [];
       const have = await allShapes(pid);
       const haveIds = new Set(have.map((x) => x.id));
       let added = 0, skipped = 0, merged = 0, newConds = 0;

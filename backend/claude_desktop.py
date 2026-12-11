@@ -32,6 +32,7 @@ EXTENSION_NAME = "opentakeoff-mcp"         # the release .mcpb's name too, so ou
 CONFIG_FILE = "claude_desktop_config.json"
 DOWNLOAD_URL = "https://claude.ai/download"
 SERVER_ENV = "OPENTAKEOFF_APP_SERVER"      # the loader inside the extension starts the server at this path
+MCP_ROOT_ENV = "OPENTAKEOFF_MCP_ROOT"      # the bundle's user-config field for the server's file-access root
 
 
 def _platform() -> str:
@@ -302,9 +303,17 @@ def manifest(node: str, entry: str) -> dict:
         "server": {
             "type": "node",
             "entry_point": "server/index.js",
-            "mcp_config": {"command": node, "args": ["${__dirname}/server/index.js"], "env": {SERVER_ENV: entry}},
+            "mcp_config": {"command": node, "args": ["${__dirname}/server/index.js"],
+                           "env": {SERVER_ENV: entry, MCP_ROOT_ENV: "${user_config." + MCP_ROOT_ENV + "}"}},
         },
         "compatibility": {"platforms": ["darwin", "win32", "linux"], "runtimes": {"node": ">=20"}},
+        # the person's file-access opt-in (mcp/app/confinement.js), asked for by this env var's name
+        "user_config": {MCP_ROOT_ENV: {"type": "directory", "title": "File access root",
+                                       "description": "The only folder this server reads and writes plan, takeoff and "
+                                                      "export files in. Leave it empty to let it reach the job folder "
+                                                      "wherever it is: hidden (dot-prefixed) folders and startup "
+                                                      "folders under your home folder are refused either way.",
+                                       "required": False, "default": ""}},
     }
 
 

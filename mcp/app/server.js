@@ -15,7 +15,6 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { openAsBlob, readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { AppClient, OPEN_APP } from "./client.js";
@@ -244,7 +243,7 @@ export function buildServer({ env = process.env, fetchImpl = fetch, client, kent
         "and marketplace tools: call kentucky_sign_in, or sign in under Settings → Account & AI in the app. Everything else " +
         "works without an account." }),
       file_access: (() => { const root = configuredRoot(env); return { root, note: root
-        ? `Every read and write stays inside ${root} (set by ${ROOT_ENV}).`
+        ? `Every read and write stays inside ${root} (${ROOT_ENV}); the hidden-folder and startup-folder rule under the home folder still applies below it.`
         : `No root set: nothing is read or written in a hidden (dot-prefixed) folder or an autostart folder under the ` +
           `home folder, however the path is spelled; set ${ROOT_ENV} to confine every read and write to one folder.` }; })(),
       tools: await (async () => {
@@ -631,9 +630,8 @@ async function runKaTool(client, kentucky, t, a, env) {
     const f = await localFile(args.pdf_path, env);
     if (f.bytes > MAX_PDF_BYTES) throw new Error(`${f.name} is over ${MAX_PDF_BYTES / 1048576} MB`);
     const bytes = await readFile(f.path);
-    if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error(`${f.name} is not a PDF (no %PDF header at the start of the file)`);
+    if (!bytes.subarray(0, 1024).includes("%PDF-")) throw new Error(`${f.name} is not a PDF (no %PDF header in its first kilobyte)`);
     args.pdf = bytes.toString("base64");
-    frame = { source: "file", name: f.name };
   }
   delete args.image_path; delete args.sheet_image; delete args.pdf_path;
   const { via, data, quote } = await kentucky.callTool(t.name, args);
