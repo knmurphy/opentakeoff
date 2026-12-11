@@ -47,6 +47,7 @@ and token. A hosted connection uses an explicit HTTPS URL and its own configured
 | `OPENTAKEOFF_AGENT_TOKEN` | the token, when there is no discovery file (a hosted workspace shows it once at Connect) |
 | `OPENTAKEOFF_HOME` | where `mcp.json` lives (default `~/.opentakeoff`) |
 | `OPENTAKEOFF_KA_KEY` | a Kentucky AI Marketplace API key for the Kentucky AI tools when you cannot sign in |
+| `OPENTAKEOFF_MCP_ROOT` | the one folder every file read and write stays in (see Safety; with none set, hidden and startup folders under the home folder are refused) |
 | `OPENTAKEOFF_MCP_STAGED_TOOLS` | `0` lists every tool at once |
 | `OPENTAKEOFF_KA_POLL_S` | how often the Kentucky AI catalogue is checked (default 300 s) |
 
@@ -99,6 +100,14 @@ tools are listed and `list_kentucky_tools` says how to sign in.
 
 ## Safety
 
+- **file access**: every caller-supplied path — plan reads, uploads, export writes — passes one rule
+  ([`app/confinement.js`](app/confinement.js), `connection_status` reports it): with no root set, nothing is read or
+  written in a hidden (dot-prefixed) folder or an autostart folder (`~/Library/LaunchAgents`, the Windows Startup
+  folder) under the home folder, however the path is spelled and whatever `overwrite` says — a path can arrive in
+  text inside a received file, and those are the places a written file becomes code that runs at the next sign-in.
+  Job folders anywhere else, including iCloud and OneDrive, work as before. Set `OPENTAKEOFF_MCP_ROOT` (Claude
+  Desktop's bundle asks for it as "File access root") and every read and write stays inside that one folder, after
+  symlinks are resolved.
 - **safewrite**: an export saved with `save_to` overwrites only a file this server wrote (a SHA-256 ledger, plus the
   open-source server's PDF/DXF/JSON stamps); anything else needs `overwrite: true`.
 - **seed too common**: `propose_symbol_count` refuses a small seed (< 40 segments) that clears > 50 placements

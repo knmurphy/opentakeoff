@@ -35,7 +35,7 @@ export function fakeApp({ answers = {}, tools = snapshot().tools, kaConnected = 
 
 export async function connect(opts = {}) {
   const home = opts.home ?? tempHome();
-  const env = { OPENTAKEOFF_HOME: home, ...(opts.env || {}) };
+  const env = { OPENTAKEOFF_HOME: home, HOME: home, ...(opts.env || {}) };   // HOME: the file-access rule keys off it
   const server = buildServer({ env, client: opts.client ?? fakeApp(), staged: opts.staged ?? true, kentucky: opts.kentucky,
     fetchImpl: opts.fetchImpl, kaPollS: opts.kaPollS ?? 0 });
   const [a, b] = InMemoryTransport.createLinkedPair();

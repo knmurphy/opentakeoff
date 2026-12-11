@@ -22,6 +22,7 @@ import { AppClient, OPEN_APP } from "./client.js";
 import { loadCatalog, splitArgs, toMcpTool } from "./catalog.js";
 import { StageState, STAGED_INSTRUCTIONS, closedToolMessage, stagedFromEnv, OPENABLE } from "./staging.js";
 import { safeWrite, OVERWRITE_DESC } from "./safewrite.js";
+import { assertAllowed, configuredRoot, homeOf, ROOT_ENV } from "./confinement.js";
 import { Kentucky, KentuckyError, SIGN_IN_HELP } from "./kentucky.js";
 import { WIKI, toolIndex } from "./wiki.js";
 import { GATE_MESSAGE, OS_NAMES, OsState, isGated, isOsCall, osStage, osToolDef, runOs } from "./oscompat.js";
@@ -47,12 +48,12 @@ const text = (data) => ({ content: [{ type: "text", text: typeof data === "strin
 const ok = (data) => ({ ...text(data), ...(data && typeof data === "object" && !Array.isArray(data) ? { structuredContent: data } : {}) });
 const fail = (msg) => ({ isError: true, ...text(msg) });
 
-function localPath(p) {
-  return path.resolve(p.startsWith("~/") ? path.join(homedir(), p.slice(2)) : p);
+function localPath(p, env) {
+  return path.resolve(p.startsWith("~/") ? path.join(homeOf(env), p.slice(2)) : p);
 }
 
-async function localFile(p) {
-  const abs = localPath(p);
+async function localFile(p, env) {
+  const abs = await assertAllowed(localPath(p, env), env);   // the file-access rule (app/confinement.js)
   let st;
   try { st = await stat(abs); } catch { throw new Error(`no such file: ${abs}`); }
   if (!st.isFile()) throw new Error(`not a file: ${abs}`);
@@ -63,7 +64,7 @@ async function localFile(p) {
 const STATIC_TOOLS = [
   {
     name: "connection_status", stage: "setup",
-    description: "Is the OpenTakeoff app reachable from this server, is this install connected, and who it acts for. Also Kentucky AI: which credential the Kentucky AI tools would use. Never shows a token. Call it when another call says the app is not reachable.",
+    description: "Is the OpenTakeoff app reachable from this server, is this install connected, and who it acts for. Also Kentucky AI: which credential the Kentucky AI tools would use, and the file-access rule in force (which folder reads and writes stay in). Never shows a token. Call it when another call says the app is not reachable.",
     inputSchema: { type: "object", properties: {} }, readOnly: true,
   },
   {
@@ -242,6 +243,10 @@ export function buildServer({ env = process.env, fetchImpl = fetch, client, kent
       ...((await kentucky.status()).connected ? {} : { sign_in_offer: "Sign in to Kentucky AI (free) for mailbox, backup, sharing " +
         "and marketplace tools: call kentucky_sign_in, or sign in under Settings → Account & AI in the app. Everything else " +
         "works without an account." }),
+      file_access: (() => { const root = configuredRoot(env); return { root, note: root
+        ? `Every read and write stays inside ${root} (set by ${ROOT_ENV}).`
+        : `No root set: nothing is read or written in a hidden (dot-prefixed) folder or an autostart folder under the ` +
+          `home folder, however the path is spelled; set ${ROOT_ENV} to confine every read and write to one folder.` }; })(),
       tools: await (async () => {
         // count = every tool this server serves, the same number discover_tools calls available_count (review
         // 2026-12-03: this said 200, the app's tools alone, while discover_tools said 243); listed = the stages open now.
@@ -257,7 +262,7 @@ export function buildServer({ env = process.env, fetchImpl = fetch, client, kent
       if (res.enabled.length) server.sendToolListChanged().catch(() => {});
       return ok(res);
     },
-    upload_documents: (a) => uploadDocuments(client, a),
+    upload_documents: (a) => uploadDocuments(client, a, env),
     kentucky_status: async () => ok(await kentucky.status()),
     kentucky_sign_in: async ({ wait_s = 300 } = {}) => {
       // review 2026-12-03: the call waited for the person to finish before answering, so the agent never had the link
@@ -321,7 +326,7 @@ export function buildServer({ env = process.env, fetchImpl = fetch, client, kent
     },
     image: (res) => ({ content: [{ type: "image", data: res.image.data, mimeType: res.image.media_type || "image/png" },
       { type: "text", text: JSON.stringify(res.json ?? {}, null, 1) }] }),
-    upload: (pid, paths) => uploadDocuments(client, { project_id: pid, paths }),
+    upload: (pid, paths) => uploadDocuments(client, { project_id: pid, paths }, env),
     save: (p, bytes, overwrite) => safeWrite(p, bytes, { overwrite, env }),
     clientInfo: () => server.getClientVersion() || { name: "unknown", version: "0" },
     passthrough: (name, a) => runApp(name, a),
@@ -359,7 +364,7 @@ export function buildServer({ env = process.env, fetchImpl = fetch, client, kent
         if (kt) {
           const stage = kaStage(kt);
           if (!stages.isOpen(stage)) return fail(closedToolMessage(name, stage));
-          return await runKaTool(client, kentucky, kt, args);
+          return await runKaTool(client, kentucky, kt, args, env);
         }
         return fail(`Unknown tool ${name}. tools/list names every tool; takeoff://wiki/tool-index lists them by stage. ` +
           "A Kentucky AI tool that was just removed from the company's models is gone too (list_kentucky_tools).");
@@ -501,10 +506,10 @@ async function present(client, spec, res, local, env) {
   return ok(data ?? {});
 }
 
-async function uploadDocuments(client, { project_id, paths, kind = "source", role = "" }) {
+async function uploadDocuments(client, { project_id, paths, kind = "source", role = "" }, env) {
   const pid = encodeURIComponent(project_id);
   const files = [];
-  for (const p of paths) files.push(await localFile(p));
+  for (const p of paths) files.push(await localFile(p, env));
   const dupe = files.map((f) => f.name).find((n, i, a) => a.indexOf(n) !== i);
   if (dupe) throw new Error(`two paths share the file name "${dupe}" — the project keys files by name; rename one`);
   const send = async (route, form) => {
@@ -554,6 +559,10 @@ async function uploadDocuments(client, { project_id, paths, kind = "source", rol
 
 const isB64 = (p) => p && p.type === "string" && (p.contentEncoding === "base64" || /base64/i.test(p.description || ""));
 
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const isPng = (b) => b.length >= 8 && b.subarray(0, 8).equals(PNG_SIG);
+const isJpeg = (b) => b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+
 export const kaStage = (t) => (String(t.http?.method || "GET").toUpperCase() === "GET" ? "setup" : "measure");
 
 export function kaMcpTool(t, name) {
@@ -595,15 +604,17 @@ export function kaMcpTool(t, name) {
   };
 }
 
-async function runKaTool(client, kentucky, t, a) {
+async function runKaTool(client, kentucky, t, a, env) {
   const args = { ...a };
+  const props = t.input_schema?.properties || {};
   let frame = null;
   if (args.image_path) {
-    const f = await localFile(args.image_path);
-    const ext = path.extname(f.name).toLowerCase();
-    if (![".png", ".jpg", ".jpeg"].includes(ext)) throw new Error("image_path must be a .png or .jpg");
+    if (!isB64(props.image)) throw new Error(`${t.name} takes no image argument: image_path belongs to a tool whose schema declares one`);
+    const f = await localFile(args.image_path, env);
     if (f.bytes > MAX_IMAGE_BYTES) throw new Error(`${f.name} is over ${MAX_IMAGE_BYTES / 1048576} MB`);
-    args.image = (await readFile(f.path)).toString("base64");
+    const bytes = await readFile(f.path);
+    if (!isPng(bytes) && !isJpeg(bytes)) throw new Error(`${f.name} is not a PNG or JPEG (its first bytes match neither signature)`);
+    args.image = bytes.toString("base64");
     frame = { source: "file", name: f.name };
   } else if (args.sheet_image) {
     const si = args.sheet_image;
@@ -616,9 +627,12 @@ async function runKaTool(client, kentucky, t, a) {
       note: "A pixel (x, y) in the answer is page fraction crop[0] + x/width_px·(crop[2]−crop[0]), likewise y." };
   }
   if (args.pdf_path) {
-    const f = await localFile(args.pdf_path);
+    if (!isB64(props.pdf)) throw new Error(`${t.name} takes no pdf argument: pdf_path belongs to a tool whose schema declares one`);
+    const f = await localFile(args.pdf_path, env);
     if (f.bytes > MAX_PDF_BYTES) throw new Error(`${f.name} is over ${MAX_PDF_BYTES / 1048576} MB`);
-    args.pdf = (await readFile(f.path)).toString("base64");
+    const bytes = await readFile(f.path);
+    if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error(`${f.name} is not a PDF (no %PDF header at the start of the file)`);
+    args.pdf = bytes.toString("base64");
     frame = { source: "file", name: f.name };
   }
   delete args.image_path; delete args.sheet_image; delete args.pdf_path;

@@ -16,6 +16,7 @@
 // propose_takeoff, condition-edit proposal ids, the undo journal of this agent's own steps) is kept here, per server.
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { assertAllowed } from "./confinement.js";
 import path from "node:path";
 import { PDFDocument, degrees } from "pdf-lib";
 import { AssistantBridge, LISTEN_DEFAULT_S } from "./assistant_bridge.js";
@@ -179,7 +180,7 @@ async function notAPdf(p) {
     fh = await open(p, "r");
     const head = Buffer.alloc(1024);
     const { bytesRead } = await fh.read(head, 0, 1024, 0);
-    if (!head.subarray(0, bytesRead).includes("%PDF-")) return `load_plan: ${path.basename(p)} is not a PDF (no %PDF header). Nothing was created.`;
+    if (!head.subarray(0, bytesRead).toString("latin1").startsWith("%PDF-")) return `load_plan: ${path.basename(p)} is not a PDF (no %PDF header at the start of the file). Nothing was created.`;
     return "";
   } catch (e) {
     return e?.code === "ENOENT" ? `load_plan: no file at ${p}. Nothing was created; pass the path of a plan PDF on this computer.`
@@ -428,8 +429,10 @@ export async function runOs(name, args, ctx) {
     case "load_plan": {
       const file = path.basename(String(a.path || ""));
       if (!file) return ctx.fail("load_plan needs path (a plan PDF on this computer).");
-      // the file is checked BEFORE any project is made (QA: a missing or non-PDF path left an empty project behind)
-      const bad = await notAPdf(String(a.path));
+      // the file-access rule (app/confinement.js) before anything is made, then the type check (QA: a missing or
+      // non-PDF path left an empty project behind)
+      const planPath = await assertAllowed(String(a.path), st.env);
+      const bad = await notAPdf(planPath);
       if (bad) return ctx.fail(bad);
       let pid;
       let note;
@@ -463,10 +466,10 @@ export async function runOs(name, args, ctx) {
       }
       ctx.setProject(pid);
       if (!reused) {
-        const up = await ctx.upload(pid, [a.path]);
+        const up = await ctx.upload(pid, [planPath]);
         if (up.isError) return up;
       }
-      st.files.set(file, path.resolve(String(a.path)));
+      st.files.set(file, planPath);
       // One read of the set answers the list: the summary's pages and name_sheets (sheet numbers, and, from the free
       // reader, each page's size and printed scale) are asked, then only a sheet whose row lacks its size or scale
       // is asked per sheet, six at a time. The sheet-meta cache (scale-dependent) is not filled here: later calls ask.
@@ -1674,7 +1677,12 @@ export async function runOs(name, args, ctx) {
     case "import_takeoff": {
       const pid = ctx.pid(a);
       let doc;
-      try { doc = JSON.parse(await readFile(path.resolve(String(a.path)), "utf8")); } catch (e) { return ctx.fail(`Could not read ${a.path} as a takeoff file: ${e.message}`); }
+      const src = await assertAllowed(String(a.path), st.env);
+      let text;
+      try { text = await readFile(src, "utf8"); }
+      catch (e) { return ctx.fail(`Could not read ${a.path} (${e?.code || "unreadable"}). Nothing was imported.`); }   // never the file's content
+      try { doc = JSON.parse(text); }
+      catch { return ctx.fail(`${path.basename(String(a.path))} is not a takeoff file: it is not valid JSON. Nothing was imported.`); }
       // only a takeoff file: anything else (an estimate-line export, a report) was accepted and added nothing, with no
       // error (Michael 2026-12-03)
       if (!isCanvasFile(doc)) {
@@ -1790,7 +1798,7 @@ const needUppMsg = (sheet) => `No scale set for ${sheet} — quantities unavaila
 async function pageTool(name, a, ctx, sheetId) {
   const st = ctx.state;
   const fileBytes = async (f) => {
-    const local = st.files.get(path.basename(String(f))) || (String(f).includes("/") || String(f).includes("\\") ? path.resolve(String(f)) : null);
+    const local = st.files.get(path.basename(String(f))) || (String(f).includes("/") || String(f).includes("\\") ? await assertAllowed(String(f), ctx.state.env) : null);
     if (!local) throw new Error(`${f} is not a file this server loaded from this computer — load_plan it (or pass its path).`);
     return new Uint8Array(await readFile(local));
   };

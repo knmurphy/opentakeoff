@@ -1,18 +1,21 @@
 // Don't silently destroy a file this server didn't write (ported from the open-source server's src/safewrite.ts).
 //
-// The save path is deliberately unconstrained: writing the bid sheet into the estimator's job folder IS the job.
-// What was never intended is losing an unrelated file because an agent picked a path that was already taken.
-// So the line is drawn at authorship, not location: re-saving over our OWN earlier export overwrites silently
-// (fix a condition, export again, same path); anything else is refused until the caller says overwrite: true.
+// The save path stays open where the work is: writing the bid sheet into the estimator's job folder IS the job.
+// Two lines are drawn instead. Authorship: re-saving over our OWN earlier export overwrites silently (fix a
+// condition, export again, same path); anything else is refused until the caller says overwrite: true. Location
+// (app/confinement.js, the same rule the readers pass): a path can arrive in text inside a received file, so
+// hidden (dot-prefixed) paths and autostart folders under the home folder are refused outright, whatever
+// overwrite says — unless the person set OPENTAKEOFF_MCP_ROOT, which confines every read and write to that folder.
 //
 // Authorship: a ledger of the SHA-256 of every file this server wrote (~/.opentakeoff/mcp-writes.json) — it
 // recognises every Premium export (xlsx, docx, pdf, dxf, csv, json) without a stamp in each format — plus the
 // open-source server's own stamps (a PDF whose Producer says OpenTakeoff, a DXF with the OpenTakeoff header
 // comment, a JSON export whose schema is opentakeoff.*), so a file from either server is known as ours.
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, open, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { homeDir } from "./discovery.js";
+import { assertAllowed } from "./confinement.js";
 
 export const PDF_PRODUCER = "OpenTakeoff";
 const LEDGER = "mcp-writes.json";
@@ -59,8 +62,9 @@ async function remember(path, digest, env) {
 /** Is the file at `p` an export of ours? Unreadable or unknown counts as NO — an unknown file is the thing to protect. */
 export async function isOwnExport(p, env = process.env) {
   try {
-    const bytes = await readFile(p);
-    const known = (await ledger(env))[p];
+    const real = await realpath(p);   // the key safeWrite remembers: the resolved path
+    const bytes = await readFile(real);
+    const known = (await ledger(env))[real];
     if (known && known.sha256 === sha(bytes)) return true;
     const start = bytes.subarray(0, 4096).toString("latin1");
     if (/^999\r?\nOpenTakeoff DXF export/.test(start)) return true;
@@ -89,7 +93,7 @@ export async function assertWritable(outPath, overwrite, env = process.env) {
 
 /** Write `bytes` to `outPath` under the authorship rule, atomically; returns the absolute path and its hash. */
 export async function safeWrite(outPath, bytes, { overwrite = false, env = process.env } = {}) {
-  const abs = resolve(outPath);
+  const abs = await assertAllowed(outPath, env);   // where, first: overwrite: true never lifts the location rule
   await assertWritable(abs, overwrite, env);
   await mkdir(dirname(abs), { recursive: true });
   const tmp = `${abs}.${randomBytes(4).toString("hex")}.tmp`;

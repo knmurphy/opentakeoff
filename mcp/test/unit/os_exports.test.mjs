@@ -4,7 +4,7 @@
 // the Estimate workbook and answers ok:true (complete:false while lines are unpriced), or an honest error.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { connect, fakeApp, tempHome } from "./helpers.mjs";
 
@@ -79,7 +79,7 @@ test("export_estimate writes the Estimate workbook and answers ok with what is u
   assert.equal(r.data.complete, false);
   assert.equal(r.data.unpriced, 2);
   assert.deepEqual(r.data.tabs, ["Estimate", "Materials", "Unpriced", "About"]);
-  assert.equal(r.data.saved_to, out);
+  assert.equal(r.data.saved_to, realpathSync(out));   // the save reports the resolved path (symlinks resolved)
   const call = app.calls.find((c) => c.name === "export_takeoff");
   assert.deepEqual(call.args, { format: "xlsx", prices: "bid", view: "estimate" });
 });

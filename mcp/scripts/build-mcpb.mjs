@@ -54,6 +54,15 @@ writeFileSync(resolve(staging, 'manifest.json'), JSON.stringify({
     mcp_config: { command: 'node', args: ['${__dirname}/index.js'], env: {} },
   },
   compatibility: { runtimes: { node: '>=20' } },
+  // the person's file-access opt-in (app/confinement.js): the bundle asks for it by this env var's name
+  user_config: {
+    OPENTAKEOFF_MCP_ROOT: {
+      type: 'directory',
+      title: 'File access root',
+      description: 'The only folder this server reads and writes plan, takeoff and export files in. Leave it empty to let it reach the job folder wherever it is: hidden (dot-prefixed) folders and startup folders under your home folder are refused either way.',
+      required: false,
+    },
+  },
 }, null, 2) + '\n')
 
 // Production dependencies only, no native optionals, no lifecycle scripts.

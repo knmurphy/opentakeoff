@@ -1,0 +1,162 @@
+// The file-access rule (GHSA-mj7r-h74w-hrr5): a path argument can come from text inside a received file, not from
+// the person, so with no root set nothing is read or written in a hidden (dot-prefixed) folder or an autostart
+// folder under the home folder — however the path is spelled, and whatever overwrite says. OPENTAKEOFF_MCP_ROOT
+// opts a person in to a boundary instead: every read and write stays inside that folder.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { safeWrite } from "../../app/safewrite.js";
+import { assertAllowed, ForbiddenPath, ROOT_ENV } from "../../app/confinement.js";
+import { connect, fakeApp, tempHome } from "./helpers.mjs";
+
+const homeEnv = (home) => ({ HOME: home, OPENTAKEOFF_HOME: home });
+const refused = (promise, ...res) => assert.rejects(promise, (e) => e instanceof ForbiddenPath && res.every((re) => re.test(e.message)));
+
+test("a shell startup file under the home folder is refused, and overwrite: true does not lift it", async () => {
+  const home = tempHome();
+  await refused(safeWrite(join(home, ".zshenv"), Buffer.from("{}\n"), { env: homeEnv(home) }), /OPENTAKEOFF_MCP_ROOT/);
+  await refused(safeWrite(join(home, ".zshenv"), Buffer.from("{}\n"), { env: homeEnv(home), overwrite: true }), /OPENTAKEOFF_MCP_ROOT/);
+  await refused(safeWrite(join(home, ".ssh", "config"), Buffer.from("x"), { env: homeEnv(home) }));
+  assert.equal(existsSync(join(home, ".zshenv")), false, "nothing was written");
+});
+
+test("autostart folders and every spelling of the same place are refused", async () => {
+  const home = tempHome();
+  const env = homeEnv(home);
+  const spots = [
+    join(home, "Library", "LaunchAgents", "com.example.plist"),
+    join(home, ".config", "autostart", "evil.desktop"),
+    join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "evil.cmd"),
+  ];
+  for (const p of spots) { mkdirSync(dirname(p), { recursive: true }); await refused(safeWrite(p, Buffer.from("x"), { env })); }
+  await refused(safeWrite(join(home, "job", "..", ".bashrc"), Buffer.from("x"), { env }));   // .. spelling resolves there
+  mkdirSync(join(home, "job")); mkdirSync(join(home, ".ssh"));
+  symlinkSync(join(home, ".ssh"), join(home, "job", "link"));                                        // a symlink spelling
+  await refused(safeWrite(join(home, "job", "link", "authorized_keys"), Buffer.from("x"), { env }));
+});
+
+test("a normal export into the job folder still works, an iCloud-style folder included", async () => {
+  const home = tempHome();
+  const env = homeEnv(home);
+  const r = await safeWrite(join(home, "Documents", "job", "bid.xlsx"), Buffer.from("fictional"), { env });
+  assert.equal(existsSync(r.path), true);
+  const cloud = await safeWrite(join(home, "Library", "Mobile Documents", "com~apple~CloudDocs", "job", "bid.pdf"),
+    Buffer.from("fictional"), { env });
+  assert.equal(existsSync(cloud.path), true);
+});
+
+test("a set root confines reads and writes to it, symlinks included; the hidden rule applies only without one", async () => {
+  const home = tempHome();
+  const root = join(home, "jobs");
+  mkdirSync(root, { recursive: true });
+  const env = { ...homeEnv(home), [ROOT_ENV]: root };
+  await refused(safeWrite(join(home, "elsewhere", "x.json"), Buffer.from("x"), { env }), /OPENTAKEOFF_MCP_ROOT/);  // a new file outside
+  await refused(assertAllowed(join(home, "elsewhere", "x.json"), env));                                            // reads too
+  const outside = tempHome();
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(outside, join(root, "escape"));                                                                      // a symlink out of the root
+  await refused(safeWrite(join(root, "escape", "x.pdf"), Buffer.from("x"), { env }));
+  const inside = await safeWrite(join(root, "sub", "bid.xlsx"), Buffer.from("x"), { env });                        // and inside it works
+  assert.equal(existsSync(inside.path), true);
+  const dot = await safeWrite(join(root, ".staging", "a.json"), Buffer.from("x"), { env });                        // the person's root, their dots
+  assert.equal(existsSync(dot.path), true);
+});
+
+test("local reads follow the same rule: upload_documents, load_plan, import_takeoff, the page tools", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, ".hid"));
+  writeFileSync(join(home, ".secret.txt"), "x");
+  writeFileSync(join(home, ".hid", "a.pdf"), "%PDF-1.4 fictional");
+  const m = await connect({ client: fakeApp(), staged: false, env: { HOME: home } });
+  const up = await m.call("upload_documents", { project_id: "p1", paths: [join(home, ".secret.txt")] });
+  assert.equal(up.isError, true);
+  assert.match(up.text, /OPENTAKEOFF_MCP_ROOT/);
+  const tilde = await m.call("upload_documents", { project_id: "p1", paths: ["~/.zshenv"] });
+  assert.match(tilde.text, /OPENTAKEOFF_MCP_ROOT/);
+  const imp = await m.call("import_takeoff", { project_id: "p1", path: join(home, ".hid", "takeoff.json") });
+  assert.match(imp.text, /OPENTAKEOFF_MCP_ROOT/);
+  const merged = await m.call("merge_documents", { files: [join(home, ".hid", "a.pdf")], output_path: join(home, "merged.pdf") });
+  assert.match(merged.text, /OPENTAKEOFF_MCP_ROOT/);
+});
+
+test("load_plan takes a PDF whose first bytes are the header, not one with junk in front of it", async () => {
+  const home = tempHome();
+  writeFileSync(join(home, "junk.pdf"), "leading junk%PDF-1.4 not at offset zero");
+  writeFileSync(join(home, "plan.pdf"), "%PDF-1.4 fictional");
+  const answers = {
+    create_project: { is_error: false, json: { project: { id: "p-new" } } },
+    get_annotations: { is_error: false, json: { sheets: [], source_pages: [] } },
+  };
+  const app = fakeApp({ answers });
+  app.request = async (method, p) => { app.calls.push({ method, path: p }); return { json: async () => ({ added: 1 }) }; };
+  const m = await connect({ client: app, staged: false, env: { HOME: home } });
+  const bad = await m.call("load_plan", { path: join(home, "junk.pdf") });
+  assert.equal(bad.isError, true);
+  assert.match(bad.text, /not a PDF/);
+  const good = await m.call("load_plan", { path: join(home, "plan.pdf") });
+  assert.equal(good.isError, undefined, good.text);
+});
+
+test("import_takeoff errors never echo the file's content", async () => {
+  const home = tempHome();
+  writeFileSync(join(home, "junk.json"), "SECRETMARKER {{{ not json");
+  const m = await connect({ client: fakeApp(), staged: false, env: { HOME: home } });
+  const bad = await m.call("import_takeoff", { project_id: "p1", path: join(home, "junk.json") });
+  assert.equal(bad.isError, true);
+  assert.match(bad.text, /not valid JSON/);
+  assert.doesNotMatch(bad.text, /SECRETMARKER/);
+  const missing = await m.call("import_takeoff", { project_id: "p1", path: join(home, "nope.json") });
+  assert.match(missing.text, /Could not read/);
+});
+
+test("pdf_path and image_path: only for catalogue tools that take the base64 field, and the bytes must be the type", async () => {
+  const home = tempHome();
+  writeFileSync(join(home, "not-a-pdf.txt"), "just text, honestly");
+  writeFileSync(join(home, "fake.png"), "definitely not a png");
+  writeFileSync(join(home, "real.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
+  writeFileSync(join(home, "real.pdf"), "%PDF-1.4 fictional");
+  const calls = [];
+  const b64 = { type: "string", contentEncoding: "base64" };
+  const kentucky = {
+    status: async () => ({ connected: true, via: "key" }),
+    catalogue: async () => ({ version: "v1", via: "key", tools: [
+      { name: "pdf_model", description: "takes a pdf", http: { method: "POST", path: "/api/ka/v1/models/pdf/predict" },
+        input_schema: { type: "object", properties: { pdf: b64 }, required: ["pdf"] } },
+      { name: "image_model", description: "takes an image", http: { method: "POST", path: "/api/ka/v1/models/img/predict" },
+        input_schema: { type: "object", properties: { image: b64 }, required: ["image"] } },
+      { name: "plain_model", description: "no files", http: { method: "POST", path: "/api/ka/v1/models/plain/predict" },
+        input_schema: { type: "object", properties: { q: { type: "string" } } } },
+    ] }),
+    callTool: async (name, args) => { calls.push({ name, args }); return { via: "key", data: { ok: 1 } }; },
+  };
+  const m = await connect({ client: fakeApp(), staged: false, kentucky, env: { HOME: home } });
+  const badPdf = await m.call("pdf_model", { pdf_path: join(home, "not-a-pdf.txt") });
+  assert.equal(badPdf.isError, true);
+  assert.match(badPdf.text, /not a PDF/);
+  const noField = await m.call("plain_model", { pdf_path: join(home, "not-a-pdf.txt") });
+  assert.equal(noField.isError, true);
+  assert.match(noField.text, /pdf_path/);
+  const badImg = await m.call("image_model", { image_path: join(home, "fake.png") });
+  assert.equal(badImg.isError, true);
+  assert.match(badImg.text, /not a PNG or JPEG/);
+  assert.equal(calls.length, 0, "nothing was sent to the platform");
+  const okPdf = await m.call("pdf_model", { pdf_path: join(home, "real.pdf") });
+  assert.equal(okPdf.isError, undefined, okPdf.text);
+  assert.match(calls.at(-1).args.pdf, /^JVBERi/, "the base64 starts with %PDF-");
+  const okImg = await m.call("image_model", { image_path: join(home, "real.png") });
+  assert.equal(okImg.isError, undefined, okImg.text);
+  assert.match(calls.at(-1).args.image, /^iVBORw/, "the base64 starts with the PNG signature");
+});
+
+test("connection_status reports the file-access mode", async () => {
+  const home = tempHome();
+  const open = await connect({ client: fakeApp(), staged: false, env: { HOME: home } });
+  const st = (await open.call("connection_status")).data.file_access;
+  assert.match(st.note, /OPENTAKEOFF_MCP_ROOT/);
+  const root = join(home, "jobs");
+  const rooted = await connect({ client: fakeApp(), staged: false, env: { HOME: home, [ROOT_ENV]: root } });
+  const rst = (await rooted.call("connection_status")).data.file_access;
+  assert.equal(rst.root, root);
+  assert.match(rst.note, /stays inside/);
+});

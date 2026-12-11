@@ -112,7 +112,7 @@ export async function mcpClient({ home, staged = true, env: extra = {} } = {}) {
   const stderr = [];
   const transport = new StdioClientTransport({
     command: process.execPath, args: [MCP_ENTRY], cwd: ROOT, stderr: "pipe",
-    env: { ...process.env, OPENTAKEOFF_HOME: home, OPENTAKEOFF_MCP_STAGED_TOOLS: staged ? "1" : "0",
+    env: { ...process.env, HOME: home, OPENTAKEOFF_HOME: home, OPENTAKEOFF_MCP_STAGED_TOOLS: staged ? "1" : "0",
       OPENTAKEOFF_NO_BROWSER: "1", OPENTAKEOFF_URL: "", SPLINE_URL: "", OPENTAKEOFF_AGENT_TOKEN: "", SPLINE_AGENT_TOKEN: "",
       OPENTAKEOFF_KA_KEY: "", KENTUCKY_AI_API_KEY: "", ...extra },
   });

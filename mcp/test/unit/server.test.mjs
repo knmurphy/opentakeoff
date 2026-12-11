@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { connect, fakeApp, tempHome } from "./helpers.mjs";
 import { snapshot } from "../../app/catalog.js";
@@ -133,7 +133,7 @@ test("an export saves into the job folder with save_to, and never over a file it
   mkdirSync(dir);
   const out = join(dir, "bid.xlsx");
   const r = await m.call("export_bidsheet", { project_id: "p1", save_to: out });
-  assert.equal(r.data.saved_to, out);
+  assert.equal(r.data.saved_to, realpathSync(out));   // the save reports the resolved path (symlinks resolved)
   assert.equal(readFileSync(out, "utf8"), "fictional workbook");
   assert.ok(!app.calls.find((c) => c.name === "export_bidsheet").args.save_to);       // never sent to the app
   assert.equal((await m.call("export_bidsheet", { project_id: "p1", save_to: out })).isError, undefined);   // our own: fine
