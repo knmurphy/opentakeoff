@@ -19,6 +19,12 @@ const MAX_NAMED = 8;
  *  the note would fade as plain info in every other language; and not sticky, so it never re-fires as a standing warning. */
 export const AGENT_NOTE_TOAST = { tone: "warn", sticky: false, ms: 12000 };
 
+/** The toast options for a send message: the agent note's (warn, fading) only when it is the message's one warning; none otherwise. A message
+ *  that also carries the standing "agent-set and unconfirmed" warning keeps the tone the wording check gives it (sticky). */
+export function agentNoteToastOpts(agentNote, unconfirmed) {
+  return agentNote && !unconfirmed ? AGENT_NOTE_TOAST : {};
+}
+
 /** A scale origin an agent confirmed (backend `_agent_confirmed`). */
 export function isAgentConfirmedOrigin(origin) {
   return !!origin && typeof origin === "object" && origin.confirmed === true && (origin.via === AGENT_CONFIRM_VIA || origin.actor === "agent");

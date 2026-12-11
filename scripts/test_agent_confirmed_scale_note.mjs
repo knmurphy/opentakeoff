@@ -2,7 +2,7 @@
 // send-to-estimate toast) and where pencil shapes are accepted, the way the agent-set unconfirmed scale already is.
 // Fictional sheet names. The send result's `scale_confirmed_by` maps sheet id → "person" | "agent" | "unconfirmed" | "unrecorded".
 import assert from "node:assert/strict";
-import { agentConfirmedSheets, agentConfirmedSheetsFor, agentConfirmedScaleNote, tellEachSheetOnce, tellSheetSetOnce, AGENT_NOTE_TOAST } from "../frontend/src/lib/agentScaleNote.js";
+import { agentConfirmedSheets, agentConfirmedSheetsFor, agentConfirmedScaleNote, tellEachSheetOnce, tellSheetSetOnce, agentNoteToastOpts } from "../frontend/src/lib/agentScaleNote.js";
 
 const label = (k) => ({ "set.pdf#3": "A-103", "set.pdf#4": "A-104", "set.pdf#5": "A-105" }[k] || k);
 let n = 0;
@@ -62,7 +62,18 @@ assert.deepEqual(tellEachSheetOnce(told, ["set.pdf#3", "set.pdf#4"]), ["set.pdf#
 assert.deepEqual(tellEachSheetOnce(told, ["set.pdf#4"]), []); n++;
 assert.deepEqual(tellEachSheetOnce(told, ["set.pdf#4", "set.pdf#5"]), ["set.pdf#5"]); n++;
 
-// the note's tone is set by the caller: the wording check in lib/canvasFeedback.js reads English only
-assert.deepEqual(AGENT_NOTE_TOAST, { tone: "warn", sticky: false, ms: 12000 }); n++;
+// what the toast does with a send message, through the canvas's own spec: the wording check reads English only, so the
+// note carries a warn tone; and it never turns a standing ⚠ warning into a fading one
+import { canvasToastSpec } from "../frontend/src/lib/canvasFeedback.js";
+const es = "Se envió: 2 condiciones · La escala de A-103 la confirmó un agente, no una persona. Compárela con una cota conocida antes de enviar las cantidades.";
+const esSpec = canvasToastSpec(es, agentNoteToastOpts(es, ""));
+assert.equal(esSpec.tone, "warn", "a non-English message with the agent note stays a warning"); n++;
+assert.equal(esSpec.sticky, false, "and fades: it is not a standing warning"); n++;
+const both = "Committed 2 condition(s) · ⚠ 1 sheet's scale is agent-set and unconfirmed — check a dimension and confirm before the numbers go out · The scale on A-103 was confirmed by an agent, not a person.";
+const bothSpec = canvasToastSpec(both, agentNoteToastOpts(both, " · ⚠ 1 sheet's scale is agent-set and unconfirmed"));
+assert.equal(bothSpec.tone, "warn"); n++;
+assert.equal(bothSpec.sticky, true, "the unconfirmed-scale warning stays sticky when an agent-confirmed sheet rides in the same send"); n++;
+const plain = "Committed 2 condition(s) → estimate";
+assert.deepEqual(canvasToastSpec(plain, agentNoteToastOpts("", "")), canvasToastSpec(plain), "no note: the message keeps its own tone"); n++;
 
 console.log(`test_agent_confirmed_scale_note: ${n} assertions passed`);

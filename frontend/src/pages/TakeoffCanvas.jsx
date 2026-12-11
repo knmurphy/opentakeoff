@@ -1,7 +1,7 @@
 import { view3dGate } from "../lib/view3dGate.js";
 import { wallBand, WALL_BAND_COLOR, ringPathD, linePathD } from "../lib/wallBand.js";
 import { unconfirmedSheets, CONFIRM_SCALE_FIRST } from "../lib/keepGate.js";
-import { agentConfirmedSheets, agentConfirmedSheetsFor, agentConfirmedScaleNote, tellSheetSetOnce, tellEachSheetOnce, AGENT_NOTE_TOAST } from "../lib/agentScaleNote.js";
+import { agentConfirmedSheets, agentConfirmedSheetsFor, agentConfirmedScaleNote, tellSheetSetOnce, tellEachSheetOnce, agentNoteToastOpts, AGENT_NOTE_TOAST } from "../lib/agentScaleNote.js";
 import NoteCallout from "../components/NoteCallout.jsx";
 import AgentActivityChip from "../components/AgentActivityChip.jsx";
 import ConditionTagInput from "../components/ConditionTagInput.jsx";
@@ -1443,6 +1443,7 @@ export default function TakeoffCanvas() {
   const autoSendRef = useRef({ lastKey: "" });    // the unsent-work key the last auto attempt ran on
   const agentSendToldRef = useRef("");          // the set of agent-confirmed sheets the last automatic send named (said once per set)
   const agentKeepToldRef = useRef(new Set());   // sheets whose agent-confirmed scale the review walker has named this session
+  useEffect(() => { agentSendToldRef.current = ""; agentKeepToldRef.current = new Set(); }, [id]);   // the route keeps this mounted across projects
   const scaleWaitToldRef = useRef("");          // the sheet whose unconfirmed carried scale held the auto-send (said once)
   // collab: the conditions THIS person changed since their last send — the only ones their canvas sends on its own
   const [ownConds, setOwnConds] = useState(() => new Set());
@@ -10854,7 +10855,8 @@ export default function TakeoffCanvas() {
       // The automatic send runs after every settled edit: it names a set of sheets once, not on every send. A manual or
       // locked-bid send names them every time.
       const agentSheets = agentConfirmedSheets(r.scale_confirmed_by);
-      const agentNote = agentConfirmedScaleNote(auto ? tellSheetSetOnce(agentSendToldRef, agentSheets) : agentSheets, sheetLabel);
+      const toldNow = tellSheetSetOnce(agentSendToldRef, agentSheets);   // a manual send records its set too: the next automatic one stays quiet
+      const agentNote = agentConfirmedScaleNote(auto ? toldNow : agentSheets, sheetLabel);
       const sw = `${swUnconfirmed}${agentNote ? ` · ${agentNote}` : ""}`;
       // a save that moved a never-committed estimate (or a submitted one) banked it first
       const snap = r.snapshot?.name ? ` · the estimate before this save is in Revisions ("${r.snapshot.name}")` : "";
@@ -10863,7 +10865,7 @@ export default function TakeoffCanvas() {
         : auto
         ? `${autoSendReceipt(owedTags, tot)}${mc}${ac}${sw}${snap}`
         : tx("Committed {{v1}} condition(s) · {{tot}} → estimate{{mc}}{{ac}}{{lc}}{{sw}}{{snap}}", { v1: r.committed?.length || 0, tot, mc, ac, lc, sw, snap }),
-        agentNote ? AGENT_NOTE_TOAST : null);
+        agentNoteToastOpts(agentNote, swUnconfirmed));
       // Stamp what actually landed, so the unsent marker clears on exactly those
       // rows (lib/dirty.js). The next autosave persists the stamps; it is not
       // forced here because a failed save must leave the rows reading UNSENT —
