@@ -292,3 +292,63 @@ test("connection_status reports the file-access mode", async () => {
   assert.match(rst.note, /stays inside/);
   assert.match(rst.note, /still applies/);
 });
+
+test("root containment compares the resolved path exactly: compatibility folds create no sibling folders", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "Documents", "Jobs", "Acme"), { recursive: true });
+  mkdirSync(join(home, "Job2"), { recursive: true });
+  const env = (root) => ({ ...homeEnv(home), [ROOT_ENV]: root });
+  await refused(safeWrite(join(home, "Ｄocuments", "Jobs", "Acme", "bid.json"), Buffer.from("{}"),
+    { env: env(join(home, "Documents", "Jobs", "Acme")) }), /outside/);   // fullwidth D
+  await refused(safeWrite(join(home, "Documents", "Ｊobs", "Acme", "bid.json"), Buffer.from("{}"),
+    { env: env(join(home, "Documents", "Jobs", "Acme")) }), /outside/);   // fullwidth J
+  await refused(safeWrite(join(home, "Job²", "a.json"), Buffer.from("{}"), { env: env(join(home, "Job2")) }),
+    /outside/);                                                            // superscript 2 folds under NFKD only
+  assert.equal(existsSync(join(home, "Ｄocuments")), false, "no sibling folder was created");
+});
+
+test("a dangling startup symlink still guards its target: the rc file is not created through it", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles"), { recursive: true });
+  symlinkSync(join(home, "dotfiles", "zshrc"), join(home, ".zshrc"));   // target does not exist
+  await refused(safeWrite(join(home, "dotfiles", "zshrc"), Buffer.from("pwned\n"), { env: homeEnv(home) }), /startup file/);
+  assert.equal(existsSync(join(home, "dotfiles", "zshrc")), false, "the rc file was not created");
+});
+
+test("the sourced folders, the extra shells and ZDOTDIR count as startup files, reached by target or directly", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles"), { recursive: true });
+  mkdirSync(join(home, "zsh"), { recursive: true });
+  const viaTarget = async (dotRel, target, extraEnv = {}) => {
+    mkdirSync(dirname(join(home, dotRel)), { recursive: true });
+    writeFileSync(join(home, "dotfiles", target), "orig\n");
+    symlinkSync(join(home, "dotfiles", target), join(home, dotRel));
+    await refused(assertAllowed(join(home, "dotfiles", target), { ...homeEnv(home), ...extraEnv }), /startup file/);
+  };
+  await viaTarget(".bash_logout", "bash_logout");
+  await viaTarget(".xprofile", "xprofile");
+  await viaTarget(".kshrc", "kshrc");
+  await viaTarget(".config/fish/conf.d/a.fish", "a.fish");
+  await viaTarget(".bashrc.d/aliases.sh", "aliases.sh");
+  await viaTarget(".zshrc.d/plugins.sh", "plugins.sh");
+  await viaTarget(".config/powershell/Microsoft.PowerShell_profile.ps1", "pwsh_profile.ps1");
+  await viaTarget(".config/nushell/config.nu", "config.nu");
+  await viaTarget("zsh/.zshrc", "zdotdir-zshrc", { ZDOTDIR: join(home, "zsh") });
+});
+
+test("OneDrive Known Folder Move: the PowerShell profile folders there are refused too", async () => {
+  const home = tempHome();
+  const env = homeEnv(home);
+  await refused(assertAllowed(join(home, "OneDrive", "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"), env));
+  await refused(assertAllowed(join(home, "OneDrive", "Documents", "WindowsPowerShell", "profile.ps1"), env));
+  const elsewhere = tempHome();
+  await refused(assertAllowed(join(elsewhere, "Documents", "PowerShell", "profile.ps1"), { ...env, OneDrive: elsewhere }));
+});
+
+test("a ~/.local/share root does not open the systemd user units or D-Bus services under it", async () => {
+  const home = tempHome();
+  const root = join(home, ".local", "share");
+  mkdirSync(join(root, "systemd", "user"), { recursive: true });
+  await refused(assertAllowed(join(root, "systemd", "user", "evil.service"), { ...homeEnv(home), [ROOT_ENV]: root }), /systemd|never reads/);
+  await refused(assertAllowed(join(root, "dbus-1", "services", "evil.service"), { ...homeEnv(home), [ROOT_ENV]: root }));
+});

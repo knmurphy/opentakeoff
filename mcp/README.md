@@ -113,7 +113,8 @@ tools are listed and `list_kentucky_tools` says how to sign in.
   the app's one-click Connect Claude Desktop bundle) — and every read and write stays inside that one folder
   after symlinks are resolved. The root only narrows: the home rule still applies below it (the root's own
   parts, a root like `~/.local/share/jobs`, are your choice), and a root holding a whole home folder or sitting
-  in a hidden one is refused.
+  in a hidden one is refused — except at or under `~/.local/share`, whose systemd user and D-Bus service
+  folders are still refused.
 
   Known gaps, on purpose or unverified: a hard link to a hidden file that is not a startup file has a non-hidden
   path and passes; a non-startup file that a startup file sources (`.zshrc` reading `~/theme`) can be written;
