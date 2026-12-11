@@ -21047,16 +21047,19 @@ def _agent_confirm_scale(project_id: str, sheet_id: str, label: str, upp: float,
     by an agent: it is kept, and the answer says so. No automatic floor takeoff starts from an agent's confirmation, and
     it does not carry to other sheets (a person's confirmation does both)."""
     sid = sheet_id.removesuffix("#1")
-    with project_write_lock(project_id), _ANN_LOCK:
-        cur = next((x for x in _read_annotations(project_id).get("sheets") or []
-                    if isinstance(x, dict) and x.get("sheet_id") in (sid, sid + "#1")), None)
-    if cur and cur.get("units_per_px") and _person_confirmed(cur.get("scale_origin")):
-        return {"sheet_id": sid, "kept": True, "units_per_px": cur["units_per_px"], "confirmed": True, "confirmed_by": "person",
-                "detail": "This sheet's scale was confirmed by a person; it is kept. An agent never replaces it."}
     origin = {"selected_label": label, "units_per_px": upp, "actor": "agent", "via": AGENT_CONFIRM_VIA, "confirmed": True,
               "confirmed_by": "agent", "source": source, "printed": source in ("printed", "seen_printed"),
               **({"on_behalf_of": u["on_behalf_of"]} if u.get("on_behalf_of") else {})}
-    entry, rev = _set_sheet_scale(project_id, sid, upp, origin)
+    # The check and the write are one critical section: a person's confirmation landing between them would be overwritten.
+    # Both locks are reentrant, so _set_sheet_scale takes them again inside this hold.
+    with project_write_lock(project_id), _ANN_LOCK:
+        cur = next((x for x in _read_annotations(project_id).get("sheets") or []
+                    if isinstance(x, dict) and x.get("sheet_id") in (sid, sid + "#1")), None)
+        if cur and cur.get("units_per_px") and _person_confirmed(cur.get("scale_origin")):
+            return {"sheet_id": sid, "kept": True, "units_per_px": cur["units_per_px"], "confirmed": True,
+                    "confirmed_by": "person",
+                    "detail": "This sheet's scale was confirmed by a person; it is kept. An agent never replaces it."}
+        entry, rev = _set_sheet_scale(project_id, sid, upp, origin)
     where = _sheet_said_label(project_id, sid)
     said = (scale_said(label, where, printed=True, confirmed=True, by="agent") if source in ("printed", "seen_printed") else
             f"{label} on {where}, confirmed by the Assistant from a measured dimension (the printed scale is reduced)")
@@ -21157,15 +21160,15 @@ def set_scale(project_id: str, body: AgentScaleBody, request: Request) -> dict:
                 out["overrode_printed_scale"] = _printed_scale_labels(project_id, body.sheet_id)
             return out
     sid = body.sheet_id.removesuffix("#1")
-    with project_write_lock(project_id), _ANN_LOCK:
-        cur = next((x for x in _read_annotations(project_id).get("sheets") or []
-                    if isinstance(x, dict) and x.get("sheet_id") in (sid, sid + "#1")), None)
-    if cur and cur.get("units_per_px") and _person_confirmed(cur.get("scale_origin")):
-        return {"sheet_id": sid, "kept": True, "units_per_px": cur["units_per_px"],
-                "detail": "This sheet already has a confirmed scale; it is kept."}
     origin = {"selected_label": body.label, "units_per_px": upp, "actor": u.get("name") or "agent", "via": "agent_mcp",
               "confirmed": False}
-    entry, rev = _set_sheet_scale(project_id, sid, upp, origin)
+    with project_write_lock(project_id), _ANN_LOCK:  # check and write in one hold, as _agent_confirm_scale does
+        cur = next((x for x in _read_annotations(project_id).get("sheets") or []
+                    if isinstance(x, dict) and x.get("sheet_id") in (sid, sid + "#1")), None)
+        if cur and cur.get("units_per_px") and _person_confirmed(cur.get("scale_origin")):
+            return {"sheet_id": sid, "kept": True, "units_per_px": cur["units_per_px"],
+                    "detail": "This sheet already has a confirmed scale; it is kept."}
+        entry, rev = _set_sheet_scale(project_id, sid, upp, origin)
     printed_here = bool(_agent_scale_source(project_id, sid, body.label, upp, False, False)[0])
     out = {"sheet_id": entry["sheet_id"], "units_per_px": upp, "label": body.label, "confirmed": False, "rev": rev,
            "said": scale_said(body.label, _sheet_said_label(project_id, sid), printed=printed_here, confirmed=False),

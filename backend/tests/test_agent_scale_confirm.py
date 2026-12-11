@@ -183,3 +183,37 @@ def test_the_assistant_confirms_its_own_printed_read_only(monkeypatch):
     said = scale_labels.provenance(Q, "A-101", printed=True, confirmed=True, by="assistant",
                                    why="printed under A-101 GROUND FLOOR PLAN; 29 of 50 dimension lines agree")
     assert said == '1/4" = 1\'-0", printed on A-101, confirmed by the Assistant (29 of 50 dimension lines agree)'
+
+
+@pytest.mark.parametrize("body", [{"confirm": True, "seen_printed": True}, {}], ids=["agent_confirms", "agent_sets"])
+def test_a_person_confirming_between_the_agents_check_and_write_is_not_overwritten(ws, monkeypatch, body):  # noqa: F811
+    """The agent reads the sheet and finds no person's scale; a person confirms before the agent writes. The check and the
+    write are one critical section, so the person's confirm waits for the agent's write and lands after it."""
+    import threading
+    client, root = ws
+    # the sheet already holds an agent's unconfirmed scale, so the agent's check has to read its origin
+    main._set_sheet_scale("p1", "plan.pdf#3", 1 / 72, {"selected_label": E, "units_per_px": 1 / 72, "actor": "agent",
+                                                       "via": "agent_mcp", "confirmed": False})
+    checked, person_done = threading.Event(), threading.Event()
+    real_check = main._person_confirmed
+
+    def person_confirms():
+        main._set_sheet_scale("p1", "plan.pdf#3", 1 / 36, {"selected_label": Q, "units_per_px": 1 / 36, "actor": "Kevin",
+                                                            "via": "chat", "confirmed": True})
+        person_done.set()
+
+    def check_then_let_the_person_in(origin):
+        verdict = real_check(origin)
+        if not checked.is_set():
+            checked.set()
+            threading.Thread(target=person_confirms).start()
+            # With the gap open the person's write lands here; with the lock held it blocks until the agent has written.
+            person_done.wait(0.5)
+        return verdict
+
+    monkeypatch.setattr(main, "_person_confirmed", check_then_let_the_person_in)
+    r = client.post(SET, json={"sheet_id": "plan.pdf#3", "label": E, **body}, headers=HDR)
+    assert r.status_code == 200, r.text
+    assert person_done.wait(5), "the person's confirmation never landed"
+    entry = _entry(root, "plan.pdf#3")
+    assert entry["units_per_px"] == 1 / 36 and entry["scale_origin"]["via"] == "chat" and entry["scale_origin"]["actor"] == "Kevin"
