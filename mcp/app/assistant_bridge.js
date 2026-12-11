@@ -1,8 +1,9 @@
 // The Assistant window bridge of the open-source OpenTakeoff MCP server (Kentucky-ai/opentakeoff mcp/src/assistantBridge.ts @
-// 2950ae40, AGPL-3.0), compiled to JavaScript unchanged: assistant_open / assistant_listen / assistant_say (oscompat.js).
+// 2950ae40, AGPL-3.0), compiled to JavaScript, plus hardening: a pairing code that expires and stops after repeated wrong
+// tries, a rate limit on /pair, and an exact origin allowlist. Serves assistant_open / assistant_listen / assistant_say (oscompat.js).
 // It lets the person talk to their own AI from the OpenTakeoff canvas window over a private link on 127.0.0.1.
 import { createServer } from "node:http";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 const ASSISTANT_APP_URL = "https://opentakeoff.kentucky-ai.com/";
 const PORTS = [47615, 47616, 47617, 47618, 47619];
 const IDLE_SLEEP_MS = 10 * 60 * 1e3;
@@ -17,14 +18,32 @@ const PAIR_MAX_FAILURES = 5;
 const PAIR_RATE_WINDOW_MS = 60 * 1e3;
 const PAIR_RATE_MAX = 10;
 // Exact origins only. Another origin (a local canvas dev server, say) goes in OPENTAKEOFF_ASSISTANT_ORIGINS, comma separated.
+// Entries of OPENTAKEOFF_ASSISTANT_ORIGINS as origins: a trailing slash or upper case still matches; invalid entries and
+// opaque origins ("null") are dropped.
+function normalizeOrigins(list) {
+  const out = [];
+  for (const entry of list) {
+    try {
+      const u = new URL(entry);
+      if ((u.protocol === "http:" || u.protocol === "https:") && u.origin !== "null") out.push(u.origin);
+    } catch {
+    }
+  }
+  return out;
+}
+function sameSecret(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && timingSafeEqual(x, y);
+}
 function originAllowed(origin, extra = []) {
   if (!origin) return false;
   return DEFAULT_ORIGINS.includes(origin) || extra.includes(origin);
 }
 class AssistantBridge {
-  constructor(client, extraOrigins = (process.env.OPENTAKEOFF_ASSISTANT_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean), { now = Date.now } = {}) {
+  constructor(client, extraOrigins = (process.env.OPENTAKEOFF_ASSISTANT_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean), { now = () => performance.now() } = {}) {
     this.client = client;
-    this.extraOrigins = extraOrigins;
+    this.extraOrigins = normalizeOrigins(extraOrigins);
     this.now = now;
   }
   server = null;
@@ -32,7 +51,8 @@ class AssistantBridge {
   code = "";
   codeAt = 0;
   codeFailures = 0;
-  rateStart = 0;
+  codeExpired = false;
+  rateStart = -Infinity;
   rateFailures = 0;
   token = "";
   paired = false;
@@ -53,11 +73,12 @@ class AssistantBridge {
       this.code = randomCode();
       this.codeAt = this.now();
       this.codeFailures = 0;
+      this.codeExpired = false;
       this.token = randomBytes(18).toString("base64url");
     }
     this.lastUserAt = Date.now();
     this.setState("listening");
-    return { port: this.port, code: this.code, link: `${ASSISTANT_APP_URL}#assistant=${this.port}.${this.code}`, powered_by: this.client(), already_paired: this.paired, code_expires_in_s: PAIR_CODE_TTL_MS / 1e3 };
+    return { port: this.port, code: this.code, link: `${ASSISTANT_APP_URL}#assistant=${this.port}.${this.code}`, powered_by: this.client(), already_paired: this.paired, ...(this.paired ? {} : { code_expires_in_s: PAIR_CODE_TTL_MS / 1e3 }) };
   }
   listen() {
     return new Promise((resolve, reject) => {
@@ -168,6 +189,7 @@ class AssistantBridge {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
     res.setHeader("Access-Control-Allow-Headers", "content-type, authorization");
+    res.setHeader("Access-Control-Expose-Headers", "Retry-After");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     if (req.headers["access-control-request-private-network"]) res.setHeader("Access-Control-Allow-Private-Network", "true");
     return true;
@@ -181,7 +203,7 @@ class AssistantBridge {
     const url = new URL(req.url || "/", "http://127.0.0.1");
     const authed = () => {
       const bearer = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || url.searchParams.get("token") || "";
-      return !!this.token && bearer === this.token;
+      return !!this.token && sameSecret(bearer, this.token);
     };
     const json = (code, body) => {
       res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -203,10 +225,17 @@ class AssistantBridge {
           res.writeHead(429, { "content-type": "application/json", "retry-after": String(wait) }).end(JSON.stringify({ error: `Too many wrong codes \u2014 wait ${wait} seconds, then ask your AI for a fresh one (assistant_open).` }));
           return;
         }
-        if (this.code && now - this.codeAt >= PAIR_CODE_TTL_MS) this.code = "";
-        if (!this.code || code !== this.code) {
+        if (this.code && now - this.codeAt >= PAIR_CODE_TTL_MS) {
+          this.code = "";
+          this.codeExpired = true;
+        }
+        if (!this.code || !sameSecret(code, this.code)) {
           this.rateFailures++;
           if (this.code && ++this.codeFailures >= PAIR_MAX_FAILURES) this.code = "";
+          if (this.codeExpired) {
+            json(401, { error: "This code has expired \u2014 ask your AI for a fresh one (assistant_open)." });
+            return;
+          }
           json(401, { error: "That code doesn't match \u2014 ask your AI for a fresh one (assistant_open)." });
           return;
         }

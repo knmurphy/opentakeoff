@@ -157,3 +157,96 @@ test("originAllowed has no wildcard pattern", () => {
   assert.equal(originAllowed("https://deploy-preview-1--opentakeoff.netlify.app"), false);
   assert.equal(originAllowed(undefined), false);
 });
+
+test("OPENTAKEOFF_ASSISTANT_ORIGINS entries are normalised to origins; invalid and null entries are dropped", async () => {
+  const { bridge, o } = await open(["HTTP://LocalHost:5173/", "not a url", "null", "ftp://localhost:21", "https://dev.example.com/app/"]);
+  try {
+    assert.deepEqual(bridge.extraOrigins, ["http://localhost:5173", "https://dev.example.com"]);
+    assert.equal((await pair(bridge, wrong(o.code), "null")).status, 403);
+    const r = await pair(bridge, o.code, "http://localhost:5173");
+    assert.equal(r.status, 200);
+    assert.equal(r.headers["access-control-allow-origin"], "http://localhost:5173");
+  } finally { bridge.close(); }
+});
+
+test("an allowed-origin preflight gets the CORS headers, including Retry-After exposure", async () => {
+  const { bridge } = await open();
+  try {
+    const r = await hit(bridge, { method: "OPTIONS", path: "/pair" });
+    assert.equal(r.status, 204);
+    assert.equal(r.headers["access-control-allow-origin"], REAL_ORIGIN);
+    assert.match(r.headers["access-control-allow-methods"], /POST/);
+    assert.match(r.headers["access-control-allow-headers"], /content-type/);
+    assert.equal(r.headers["access-control-expose-headers"], "Retry-After");
+    assert.equal(r.headers.vary, "Origin");
+  } finally { bridge.close(); }
+});
+
+test("a rate-limited answer exposes Retry-After to the page", async () => {
+  const { bridge } = await open();
+  try {
+    let limited = null;
+    for (let i = 0; i < 200 && !limited; i++) {
+      const o = await bridge.open();
+      for (let j = 0; j < PAIR_MAX_FAILURES && !limited; j++) {
+        const r = await pair(bridge, wrong(o.code));
+        if (r.status === 429) limited = r;
+      }
+    }
+    assert.ok(limited);
+    assert.equal(limited.headers["access-control-expose-headers"], "Retry-After");
+  } finally { bridge.close(); }
+});
+
+test("an expired code gets its own message; a wrong code keeps the old one", async () => {
+  const { bridge, clock, o } = await open();
+  try {
+    const mismatch = await pair(bridge, wrong(o.code));
+    assert.match(mismatch.json.error, /doesn't match/);
+    clock.now += PAIR_CODE_TTL_MS + 1;
+    for (const code of [o.code, wrong(o.code)]) {
+      const r = await pair(bridge, code);
+      assert.equal(r.status, 401);
+      assert.match(r.json.error, /has expired/);
+      assert.match(r.json.error, /assistant_open/);
+    }
+    const fresh = await bridge.open();
+    assert.match((await pair(bridge, wrong(fresh.code))).json.error, /doesn't match/);
+    assert.equal((await pair(bridge, fresh.code)).status, 200);
+  } finally { bridge.close(); }
+});
+
+test("assistant_open leaves out code_expires_in_s once paired", async () => {
+  const { bridge, o } = await open();
+  try {
+    assert.equal(o.already_paired, false);
+    assert.equal(await pair(bridge, o.code).then((r) => r.status), 200);
+    const again = await bridge.open();
+    assert.equal(again.already_paired, true);
+    assert.equal("code_expires_in_s" in again, false);
+  } finally { bridge.close(); }
+});
+
+test("the paired token still authorises /send and a different token does not", async () => {
+  const { bridge, o } = await open();
+  try {
+    const { json } = await pair(bridge, o.code);
+    const send = (token) => new Promise((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: bridge.port, method: "POST", path: "/send", agent: false,
+        headers: { origin: REAL_ORIGIN, authorization: `Bearer ${token}`, "content-type": "application/json" } }, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode)); });
+      req.on("error", reject);
+      req.end(JSON.stringify({ text: "hello" }));
+    });
+    assert.equal(await send(json.token), 200);
+    assert.equal(await send("x".repeat(json.token.length)), 401);
+    assert.equal(await send("short"), 401);
+  } finally { bridge.close(); }
+});
+
+test("the assistant_open tool description tells the agent the code lifetime and how to get a fresh one", async () => {
+  const { connect } = await import("./helpers.mjs");
+  const m = await connect();
+  const def = (await m.client.listTools()).tools.find((t) => t.name === "assistant_open");
+  assert.match(def.description, /10 minutes or 5 wrong tries/);
+  assert.match(def.description, /call assistant_open again for a fresh one/);
+});

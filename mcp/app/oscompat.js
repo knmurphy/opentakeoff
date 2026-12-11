@@ -89,6 +89,9 @@ const OS_DESCRIPTIONS = {
     "collide. Re-merging a file the project already has is refused. Returns project_id, project, file, files, " +
     "page_count, and one entry per sheet. Coordinates are image px at render scale 2.0: PDF pt × 2, origin top-left, " +
     "y down (the browser canvas's native space). Sheet payloads carry dims in both px and pt.",
+  // the bridge here adds a pairing-code lifetime and attempt limit the open-source wording does not mention
+  assistant_open: `${OS_BY_NAME.get("assistant_open").description} The pairing code lasts 10 minutes or 5 wrong tries; call ` +
+    "assistant_open again for a fresh one.",
 };
 const OS_EXTRA_PROPS = {
   load_plan: { new_project: { type: "boolean", description: "true = always make a new project, even when one already holds this file" } },
