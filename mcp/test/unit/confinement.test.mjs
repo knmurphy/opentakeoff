@@ -352,3 +352,74 @@ test("a ~/.local/share root does not open the systemd user units or D-Bus servic
   await refused(assertAllowed(join(root, "systemd", "user", "evil.service"), { ...homeEnv(home), [ROOT_ENV]: root }), /systemd|never reads/);
   await refused(assertAllowed(join(root, "dbus-1", "services", "evil.service"), { ...homeEnv(home), [ROOT_ENV]: root }));
 });
+
+test("L1: a symlinked autostart folder guards its physical target, new entries included", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles", "autostart"), { recursive: true });
+  mkdirSync(join(home, ".config"));
+  symlinkSync(join(home, "dotfiles", "autostart"), join(home, ".config", "autostart"));
+  await refused(safeWrite(join(home, "dotfiles", "autostart", "evil.desktop"), Buffer.from("x"), { env: homeEnv(home) }),
+    /autostart/i);
+});
+
+test("L2: a symlinked sourced folder refuses existing and new entries in its physical target", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles", "bashrc.d"), { recursive: true });
+  writeFileSync(join(home, "dotfiles", "bashrc.d", "a.sh"), "x");
+  symlinkSync(join(home, "dotfiles", "bashrc.d"), join(home, ".bashrc.d"));
+  await refused(assertAllowed(join(home, "dotfiles", "bashrc.d", "a.sh"), homeEnv(home)), /sourced folder|startup/i);
+  await refused(safeWrite(join(home, "dotfiles", "bashrc.d", "new.sh"), Buffer.from("x"), { env: homeEnv(home) }), /sourced folder|startup/i);
+});
+
+test("L3: a symlinked LaunchAgents folder refuses new plists written through its target", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles", "LaunchAgents"), { recursive: true });
+  mkdirSync(join(home, "Library"));
+  symlinkSync(join(home, "dotfiles", "LaunchAgents"), join(home, "Library", "LaunchAgents"));
+  await refused(safeWrite(join(home, "dotfiles", "LaunchAgents", "com.evil.plist"), Buffer.from("<plist/>"),
+    { env: homeEnv(home) }), /LaunchAgents/i);
+});
+
+test("L3b: a symlinked .config guards its whole physical target: conf.d and autostart inside it", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles", "config", "fish", "conf.d"), { recursive: true });
+  symlinkSync(join(home, "dotfiles", "config"), join(home, ".config"));
+  await refused(safeWrite(join(home, "dotfiles", "config", "fish", "conf.d", "evil.fish"), Buffer.from("x"),
+    { env: homeEnv(home) }), /target of|sourced|startup|hidden/i);
+  await refused(safeWrite(join(home, "dotfiles", "config", "autostart", "evil.desktop"), Buffer.from("x"),
+    { env: homeEnv(home) }), /target of|autostart|hidden/i);
+});
+
+test("L4: a startup file found through a chain whose middle link dangles is still refused", async () => {
+  const home = tempHome();
+  symlinkSync(join(home, "dotfiles-new"), join(home, "dots"));
+  symlinkSync(join(home, "dots", "zshrc"), join(home, ".zshrc"));
+  await refused(safeWrite(join(home, "dotfiles-new", "zshrc"), Buffer.from("pwned\n"), { env: homeEnv(home) }), /startup/i);
+  assert.equal(existsSync(join(home, "dotfiles-new", "zshrc")), false, "the rc file was not created");
+});
+
+test("L5: a relative dangling link inside a symlinked folder resolves against the physical parent", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles", "config", "fish"), { recursive: true });
+  symlinkSync(join(home, "dotfiles", "config"), join(home, ".config"));
+  symlinkSync("../../fish-src/config.fish", join(home, "dotfiles", "config", "fish", "config.fish"));
+  await refused(safeWrite(join(home, "dotfiles", "fish-src", "config.fish"), Buffer.from("x"), { env: homeEnv(home) }),
+    /startup/i);
+});
+
+test("L6: a link loop between startup files neither hangs nor blocks an unrelated job write", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "jobs"), { recursive: true });
+  symlinkSync(join(home, ".zshrc2"), join(home, ".zshrc"));
+  symlinkSync(join(home, ".zshrc"), join(home, ".zshrc2"));
+  const r = await safeWrite(join(home, "jobs", "a.json"), Buffer.from("{}"), { env: homeEnv(home) });
+  assert.equal(existsSync(r.path), true);
+});
+
+test("the fish vendor and nvim site folders under ~/.local/share are startup folders", async () => {
+  const home = tempHome();
+  const root = join(home, ".local", "share");
+  mkdirSync(join(root, "fish", "vendor_conf.d"), { recursive: true });
+  await refused(assertAllowed(join(root, "fish", "vendor_conf.d", "evil.fish"), { ...homeEnv(home), [ROOT_ENV]: root }));
+  await refused(assertAllowed(join(root, "nvim", "site", "autoload", "evil.vim"), { ...homeEnv(home), [ROOT_ENV]: root }));
+});
