@@ -11136,6 +11136,8 @@
  "the Plan Indexer has not read this file — pair it by hand": "le Plan Indexer n'a pas lu ce fichier : appariez-le à la main",
  "The proposal lists <0/>.": "La proposition indique <0/>.",
  "The scale is still being saved. Try again in a moment.": "L’échelle est encore en cours d’enregistrement. Réessayez dans un instant.",
+ "The scale on {{sheets}} was confirmed by an agent, not a person. Check it against a known dimension before the numbers go out.": "L’échelle de {{sheets}} a été confirmée par un agent, pas par une personne. Vérifiez-la sur une cote connue avant d’envoyer les quantités.",
+ "The scales on {{sheets}} were confirmed by an agent, not a person. Check them against a known dimension before the numbers go out.": "Les échelles de {{sheets}} ont été confirmées par un agent, pas par une personne. Vérifiez-les sur une cote connue avant d’envoyer les quantités.",
  "The sheets' text could not be compared here; only drawn changes are listed.": "Le texte des feuilles n’a pas pu être comparé ici ; seules les modifications dessinées sont listées.",
  "The Takeoff Canvas works from the plan set. Upload the plan PDFs here and they open on this canvas.": "Le canevas de métré travaille à partir du jeu de plans. Téléversez les PDF des plans ici et ils s'ouvrent sur ce canevas.",
  "The takeoff on the earlier sheet stops counting.": "Le métré de la feuille antérieure ne compte plus.",

@@ -9895,6 +9895,8 @@
  "The same walls laid both ways — the corner option's cost": "The same walls laid both ways — the corner option's cost",
  "The sample project, built from your own conditions": "The sample project, built from your own conditions",
  "The scale is still being saved. Try again in a moment.": "The scale is still being saved. Try again in a moment.",
+ "The scale on {{sheets}} was confirmed by an agent, not a person. Check it against a known dimension before the numbers go out.": "The scale on {{sheets}} was confirmed by an agent, not a person. Check it against a known dimension before the numbers go out.",
+ "The scales on {{sheets}} were confirmed by an agent, not a person. Check them against a known dimension before the numbers go out.": "The scales on {{sheets}} were confirmed by an agent, not a person. Check them against a known dimension before the numbers go out.",
  "The schedule against the rooms the document read produced: <0/> surface<1/> agree, <2/> differ.": "The schedule against the rooms the document read produced: <0/> surface<1/> agree, <2/> differ.",
  "The schedule list was incomplete. Try again.": "The schedule list was incomplete. Try again.",
  "The schedule reader needs AI: sign in to Kentucky AI to use AI features.": "The schedule reader needs AI: sign in to Kentucky AI to use AI features.",

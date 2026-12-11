@@ -1,6 +1,7 @@
 import { view3dGate } from "../lib/view3dGate.js";
 import { wallBand, WALL_BAND_COLOR, ringPathD, linePathD } from "../lib/wallBand.js";
 import { unconfirmedSheets, CONFIRM_SCALE_FIRST } from "../lib/keepGate.js";
+import { agentConfirmedSheets, agentConfirmedSheetsFor, agentConfirmedScaleNote } from "../lib/agentScaleNote.js";
 import NoteCallout from "../components/NoteCallout.jsx";
 import AgentActivityChip from "../components/AgentActivityChip.jsx";
 import ConditionTagInput from "../components/ConditionTagInput.jsx";
@@ -10844,9 +10845,12 @@ export default function TakeoffCanvas() {
       const ac = altN ? ` · ${altN} alternate${altN === 1 ? "" : "s"} priced separately` : "";
       capture.emit("commit", { conditions: r.committed?.length || 0, shapes: shapes.length, captured: r.labels_captured || 0 });
       capture.flush("commit");   // a commit is a natural batch boundary
-      const sw = r.scale_unconfirmed?.length
+      const swUnconfirmed = r.scale_unconfirmed?.length
         ? ` · ⚠ ${r.scale_unconfirmed.length} sheet${r.scale_unconfirmed.length === 1 ? "'s scale is" : "s' scales are"} agent-set and unconfirmed — check a dimension and confirm before the numbers go out`
         : "";
+      // an agent's confirmed scale counts, and the send names the sheets it applies to (a person can still check it)
+      const agentNote = agentConfirmedScaleNote(agentConfirmedSheets(r.scale_confirmed_by), sheetLabel);
+      const sw = `${swUnconfirmed}${agentNote ? ` · ${agentNote}` : ""}`;
       // a save that moved a never-committed estimate (or a submitted one) banked it first
       const snap = r.snapshot?.name ? ` · the estimate before this save is in Revisions ("${r.snapshot.name}")` : "";
       setCommitMsg(lockedOk
@@ -12999,6 +13003,9 @@ export default function TakeoffCanvas() {
       }
     }
     dispatchShape(replaced.length ? { type: "derived", commands: [reviewCmd, { type: "delete", ids: replaced }] } : reviewCmd, { extra: { ...(extra || {}), label: "keep" } });
+    // an agent's confirmed scale counts, so Keep goes ahead; the sheets it applies to are named (every Keep path, quiet or not)
+    const agentScaleNote = agentConfirmedScaleNote(agentConfirmedSheetsFor(pendingList, scales, scaleOrigins), sheetLabel);
+    if (agentScaleNote) toast.warn(agentScaleNote, { key: "agent-scale-note", ms: 12000 });
     if (!quiet) {
       toast.success(`${keptReceipt({ shapes: ids.size, sheets: new Set(pendingList.map((s) => s.sheet_id)).size, rows: rowsKept })}${replaced.length ? " " + (pendingList.every((s) => !s.origin?.replaces_shape_id || s.origin?.carried)
         // a revision carry: the kept proposal retires the takeoff on the earlier sheet (verify-b H05, B10: "replaced by the fix")
