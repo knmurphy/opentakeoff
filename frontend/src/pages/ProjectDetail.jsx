@@ -74,6 +74,8 @@ import { pendingByCondition, reviewLink } from "../lib/estimateReviewQueue.js";
 import { plural } from "../lib/vocabulary.js";
 import { scrollBehavior } from "../lib/motion.js";
 import { tx, appLocale } from "../i18n/index.js";
+import { agentConfirmedSheets, agentConfirmedScaleNote, AGENT_NOTE_TOAST } from "../lib/agentScaleNote.js";
+import { sheetName } from "../lib/sheetNames.js";
 import { Tx } from "../i18n/Tx.jsx";
 
 // the status marks in words, for the phone's stage picker (a <select> option cannot draw ○ ◐ ● △)
@@ -655,11 +657,15 @@ export default function ProjectDetail() {
       // saves the whole document after, which from here would clobber a canvas session open on the same project.
       const fps = {};
       for (const c of conds) if (dirty.has(c.id)) fps[c.id] = conditionFingerprint(c, shapes);
-      await api.commitCanvas(id, fps);
+      const sent = await api.commitCanvas(id, fps);
+      // an agent's confirmed scale counts; the sheets it applies to are named wherever quantities go into the estimate
+      const indexed = Object.fromEntries((planIndex?.sheets || []).map((x) => [x.sheet_id, x]));
+      const agentNote = agentConfirmedScaleNote(agentConfirmedSheets(sent?.scale_confirmed_by), (k) => sheetName(k, { indexed }).full);
       setModel(await api.getModel(id));
       setPriced(null);                 // the dollars on screen were the old quantities
       autoPriceRef.current = false;
-      toast.success(tx("{{plural}} brought into the estimate: {{tags2}}. Review the changed lines.", { plural: plural(tags.length, "condition"), tags2: tags.join(", ") }), { key: "send-canvas",
+      const brought = tx("{{plural}} brought into the estimate: {{tags2}}. Review the changed lines.", { plural: plural(tags.length, "condition"), tags2: tags.join(", ") });
+      toast(agentNote ? `${brought} ${agentNote}` : brought, { ...(agentNote ? AGENT_NOTE_TOAST : { tone: "positive" }), key: "send-canvas",
         action: { label: tx("Review them"), onClick: () => go("estimate", "unreviewed") } });
       readCanvas();
     } catch (e) {

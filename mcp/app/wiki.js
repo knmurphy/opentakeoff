@@ -31,7 +31,8 @@ Browse a project before measuring: \`takeoff://projects\` → \`takeoff://projec
    plan's scale; a \`scale_warnings\` entry on a reply means exactly that risk.
    \`set_scale\` leaves the scale for the person's one click; with \`confirm: true\` you confirm it yourself, after
    checking it against a dimension on the sheet. It is recorded as the agent's confirmation (never a person's), and a scale
-   a person confirmed is never replaced by an agent.
+   a person confirmed is never replaced by an agent. The app names the sheets whose scale an agent confirmed in the
+   Send to estimate message and when a person accepts pencil shapes on them, so a person can check the dimension.
 3. **Measure** (\`open_tool_stage {stage:"measure"}\`): the trade takeoffs (\`floor_takeoff\`, \`wall_finish_takeoff\`,
    \`count_takeoff\`, \`trade_takeoff\`, …), the analyses (\`trace_room\`, \`symbol_sweep\`; the flood fill, \`one_click\` and \`detect_rooms\`, is gated as on the open-source server) that return
    candidates, and \`propose_candidates\` / \`propose_takeoff\` to land them. Everything you land is **pencil**: pending

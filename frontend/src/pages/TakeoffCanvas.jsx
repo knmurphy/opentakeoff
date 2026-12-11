@@ -1,7 +1,7 @@
 import { view3dGate } from "../lib/view3dGate.js";
 import { wallBand, WALL_BAND_COLOR, ringPathD, linePathD } from "../lib/wallBand.js";
 import { unconfirmedSheets, CONFIRM_SCALE_FIRST } from "../lib/keepGate.js";
-import { agentConfirmedSheets, agentConfirmedSheetsFor, agentConfirmedScaleNote } from "../lib/agentScaleNote.js";
+import { agentConfirmedSheets, agentConfirmedSheetsFor, agentConfirmedScaleNote, tellSheetSetOnce, tellEachSheetOnce, AGENT_NOTE_TOAST } from "../lib/agentScaleNote.js";
 import NoteCallout from "../components/NoteCallout.jsx";
 import AgentActivityChip from "../components/AgentActivityChip.jsx";
 import ConditionTagInput from "../components/ConditionTagInput.jsx";
@@ -1441,6 +1441,8 @@ export default function TakeoffCanvas() {
   const [committing, setCommitting] = useState(false);
   const commitRef = useRef(null);                 // this render's commit, for the auto-send timer (lib/autosend.js)
   const autoSendRef = useRef({ lastKey: "" });    // the unsent-work key the last auto attempt ran on
+  const agentSendToldRef = useRef("");          // the set of agent-confirmed sheets the last automatic send named (said once per set)
+  const agentKeepToldRef = useRef(new Set());   // sheets whose agent-confirmed scale the review walker has named this session
   const scaleWaitToldRef = useRef("");          // the sheet whose unconfirmed carried scale held the auto-send (said once)
   // collab: the conditions THIS person changed since their last send — the only ones their canvas sends on its own
   const [ownConds, setOwnConds] = useState(() => new Set());
@@ -10849,7 +10851,10 @@ export default function TakeoffCanvas() {
         ? ` · ⚠ ${r.scale_unconfirmed.length} sheet${r.scale_unconfirmed.length === 1 ? "'s scale is" : "s' scales are"} agent-set and unconfirmed — check a dimension and confirm before the numbers go out`
         : "";
       // an agent's confirmed scale counts, and the send names the sheets it applies to (a person can still check it)
-      const agentNote = agentConfirmedScaleNote(agentConfirmedSheets(r.scale_confirmed_by), sheetLabel);
+      // The automatic send runs after every settled edit: it names a set of sheets once, not on every send. A manual or
+      // locked-bid send names them every time.
+      const agentSheets = agentConfirmedSheets(r.scale_confirmed_by);
+      const agentNote = agentConfirmedScaleNote(auto ? tellSheetSetOnce(agentSendToldRef, agentSheets) : agentSheets, sheetLabel);
       const sw = `${swUnconfirmed}${agentNote ? ` · ${agentNote}` : ""}`;
       // a save that moved a never-committed estimate (or a submitted one) banked it first
       const snap = r.snapshot?.name ? ` · the estimate before this save is in Revisions ("${r.snapshot.name}")` : "";
@@ -10857,7 +10862,8 @@ export default function TakeoffCanvas() {
         ? `${lockedSaveReceipt(r.estimate_change, r.snapshot)}${mc}${ac}${sw}`
         : auto
         ? `${autoSendReceipt(owedTags, tot)}${mc}${ac}${sw}${snap}`
-        : tx("Committed {{v1}} condition(s) · {{tot}} → estimate{{mc}}{{ac}}{{lc}}{{sw}}{{snap}}", { v1: r.committed?.length || 0, tot, mc, ac, lc, sw, snap }));
+        : tx("Committed {{v1}} condition(s) · {{tot}} → estimate{{mc}}{{ac}}{{lc}}{{sw}}{{snap}}", { v1: r.committed?.length || 0, tot, mc, ac, lc, sw, snap }),
+        agentNote ? AGENT_NOTE_TOAST : null);
       // Stamp what actually landed, so the unsent marker clears on exactly those
       // rows (lib/dirty.js). The next autosave persists the stamps; it is not
       // forced here because a failed save must leave the rows reading UNSENT —
@@ -12900,7 +12906,7 @@ export default function TakeoffCanvas() {
   // passes the WHOLE job (lib/suggestions.suggestionSummary). Shapes on sheets nobody
   // has opened are kept exactly like visible ones, except the active phase/area label:
   // it only stamps onto the ones on screen (an unseen sheet's rooms aren't "this area").
-  function acceptBinderShapes(list = pendingBinderShapes, { quiet = false, withRows = false } = {}) {
+  function acceptBinderShapes(list = pendingBinderShapes, { quiet = false, withRows = false, walker = false } = {}) {
     let rowsKept = 0;
     const pendingList = (Array.isArray(list) ? list : pendingBinderShapes).filter(isSuggestion);
     const ids = new Set(pendingList.map((s) => s.id));
@@ -12914,7 +12920,7 @@ export default function TakeoffCanvas() {
           stampScaleOrigin(k, "confirm_agent_scale");
           capture.emit("scale_confirmed", { sheet: k, upp: scales[k] });
         }
-        queueMicrotask(() => acceptBinderShapes(pendingList, { quiet, withRows }));
+        queueMicrotask(() => acceptBinderShapes(pendingList, { quiet, withRows, walker }));
       } } });
       return 0;
     }
@@ -13004,8 +13010,10 @@ export default function TakeoffCanvas() {
     }
     dispatchShape(replaced.length ? { type: "derived", commands: [reviewCmd, { type: "delete", ids: replaced }] } : reviewCmd, { extra: { ...(extra || {}), label: "keep" } });
     // an agent's confirmed scale counts, so Keep goes ahead; the sheets it applies to are named (every Keep path, quiet or not)
-    const agentScaleNote = agentConfirmedScaleNote(agentConfirmedSheetsFor(pendingList, scales, scaleOrigins), sheetLabel);
-    if (agentScaleNote) toast.warn(agentScaleNote, { key: "agent-scale-note", ms: 12000 });
+    // The review walker keeps one suggestion at a time: it names each sheet once per session instead of over every Keep.
+    const agentSheets = agentConfirmedSheetsFor(pendingList, scales, scaleOrigins);
+    const agentScaleNote = agentConfirmedScaleNote(walker ? tellEachSheetOnce(agentKeepToldRef.current, agentSheets) : agentSheets, sheetLabel);
+    if (agentScaleNote) toast(agentScaleNote, { ...AGENT_NOTE_TOAST, key: "agent-scale-note" });
     if (!quiet) {
       toast.success(`${keptReceipt({ shapes: ids.size, sheets: new Set(pendingList.map((s) => s.sheet_id)).size, rows: rowsKept })}${replaced.length ? " " + (pendingList.every((s) => !s.origin?.replaces_shape_id || s.origin?.carried)
         // a revision carry: the kept proposal retires the takeoff on the earlier sheet (verify-b H05, B10: "replaced by the fix")
@@ -13203,7 +13211,7 @@ export default function TakeoffCanvas() {
     return s.label ? `${/^\d/.test(String(s.label)) ? tx("Room") + " " : ""}${s.label}${tag ? ` (${tag})` : ""}` : tag || tx("the suggestion");
   };
   const reviewKeep = (ids, nextId) => {
-    const n = acceptBinderShapes(shapes.filter((s) => ids.includes(s.id)), { quiet: true });
+    const n = acceptBinderShapes(shapes.filter((s) => ids.includes(s.id)), { quiet: true, walker: true });
     if (n) setReviewNote(tx("Kept {{reviewName}} — it's in the estimate.", { reviewName: reviewName(ids) }));
     if (nextId) focusSuggestion(nextId); else setSelectedIds([]);
   };
@@ -13226,7 +13234,7 @@ export default function TakeoffCanvas() {
     const want = new Set(ids || []);
     const list = tickedSubset.locatable.filter((s) => want.has(s.id) && isSuggestion(s));
     if (!list.length) return;
-    const n = acceptBinderShapes(list, { quiet: true });
+    const n = acceptBinderShapes(list, { quiet: true, walker: true });
     if (!n) return;   // held (an agent scale to confirm first): the ticks stay for the retry
     // "the rest stay suggested" only when some are left (H06: said with nothing left to review)
     const left = (reviewQ.items || []).filter((s) => !want.has(s.id) && isSuggestion(s)).length > 0;
