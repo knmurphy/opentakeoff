@@ -1,18 +1,18 @@
 // The file-access rule (GHSA-mj7r-h74w-hrr5): a path argument can come from text inside a received file, not from
-// the person, so with no root set nothing is read or written in a hidden (dot-prefixed) folder or an autostart
-// folder under the home folder — however the path is spelled, and whatever overwrite says. OPENTAKEOFF_MCP_ROOT
+// the person, so with no root set nothing is read or written in a hidden (dot-prefixed) folder, a startup folder
+// or a startup file under the home folder — however the path is spelled, and whatever overwrite says. A root
 // only narrows: it confines every read and write to one folder, the home rule still applies below it, and a root
-// that holds the whole home folder is refused.
+// that holds the whole home folder or sits in a hidden one is refused.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { safeWrite } from "../../app/safewrite.js";
 import { assertAllowed, configuredRoot, ForbiddenPath, ROOT_ENV } from "../../app/confinement.js";
 import { connect, fakeApp, tempHome } from "./helpers.mjs";
 
-const homeEnv = (home) => ({ HOME: home, OPENTAKEOFF_HOME: home });
+const homeEnv = (home) => ({ HOME: home, OPENTAKEOFF_HOME: tempHome() });   // the state folder is never the home under test
 const refused = (promise, ...res) => assert.rejects(promise, (e) => e instanceof ForbiddenPath && res.every((re) => re.test(e.message)));
 
 test("a shell startup file under the home folder is refused, and overwrite: true does not lift it", async () => {
@@ -31,6 +31,20 @@ test("a dot path that is a symlink to a non-dot file is still refused (the typed
   await refused(assertAllowed(join(home, ".zshrc"), homeEnv(home)));                       // read side
   await refused(safeWrite(join(home, ".zshrc"), Buffer.from("pwned\n"), { env: homeEnv(home), overwrite: true }));
   assert.equal(readFileSync(join(home, "dotfiles", "zshrc"), "utf8"), "echo original\n", "the target is untouched");
+});
+
+test("a startup file reached by typing its target path is refused, hard links included", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles"), { recursive: true });
+  writeFileSync(join(home, "dotfiles", "zshrc"), "echo original\n");
+  symlinkSync(join(home, "dotfiles", "zshrc"), join(home, ".zshrc"));
+  await refused(safeWrite(join(home, "dotfiles", "zshrc"), Buffer.from("pwned\n"), { env: homeEnv(home), overwrite: true }),
+    /startup file/);
+  assert.equal(readFileSync(join(home, "dotfiles", "zshrc"), "utf8"), "echo original\n", "the target is untouched");
+  writeFileSync(join(home, ".profile"), "PATH=…\n");
+  mkdirSync(join(home, "job"));
+  linkSync(join(home, ".profile"), join(home, "job", "innocent.pdf"));   // same file, non-hidden spelling
+  await refused(safeWrite(join(home, "job", "innocent.pdf"), Buffer.from("x"), { env: homeEnv(home) }), /startup file/);
 });
 
 test("a host that sets HOME elsewhere does not open up the real home", async () => {
@@ -71,6 +85,17 @@ test("on case-insensitive filesystems a lowercased autostart spelling is refused
   await refused(assertAllowed(join(home, "DOCUMENTS", "powershell", "profile.ps1"), env));
 });
 
+test("startup spellings that fold like the filesystem does (long s, Kelvin k, st ligature) are refused too", async () => {
+  if (!["darwin", "win32"].includes(process.platform)) return;
+  const home = tempHome();
+  const env = homeEnv(home);
+  await refused(assertAllowed(join(home, "Library", "LaunchAgent\u017F", "x.plist"), env));   // ſ folds to s
+  const kBase = tempHome();   // a home spelled with the Kelvin sign (U+212A), which folds to k
+  await refused(assertAllowed(join(kBase, "books", ".zshenv"), { HOME: join(kBase, "boo\u212As"), OPENTAKEOFF_HOME: tempHome() }));
+  await refused(assertAllowed(join(home, "Documents", "Power\u017Fhell", "profile.ps1"), env));
+  await refused(assertAllowed(join(home, "Documents", "PowerShell", "Micro\uFB06oft.PowerShell_profile.ps1"), env));   // ﬆ folds to st
+});
+
 test("a normal export into the job folder still works, an iCloud-style folder included", async () => {
   const home = tempHome();
   const env = homeEnv(home);
@@ -102,6 +127,21 @@ test("a set root only narrows: outside it is refused, the home rule still applie
   assert.equal(existsSync(ok.path), true);
 });
 
+test("a root inside a hidden folder would lift the rule, so it is refused — ~/.local/share excepted", async () => {
+  const home = tempHome();
+  const env = homeEnv(home);
+  for (const bad of [join(home, ".ssh"), join(home, ".config")]) {
+    mkdirSync(bad, { recursive: true });
+    await refused(assertAllowed(join(bad, "x"), { ...env, [ROOT_ENV]: bad }), /hidden folder/);
+  }
+  symlinkSync(join(home, ".ssh"), join(home, "keys"));   // a symlinked spelling of the same root
+  await refused(assertAllowed(join(home, "keys", "authorized_keys"), { ...env, [ROOT_ENV]: join(home, "keys") }), /hidden folder/);
+  const allowed = join(home, ".local", "share", "jobs");
+  mkdirSync(allowed, { recursive: true });
+  const r = await safeWrite(join(allowed, "a.json"), Buffer.from("{}"), { env: { ...env, [ROOT_ENV]: allowed } });
+  assert.equal(existsSync(r.path), true);
+});
+
 test("a root that holds the whole home folder is refused outright: it would widen, not narrow", async () => {
   const home = tempHome();
   const env = homeEnv(home);
@@ -111,14 +151,30 @@ test("a root that holds the whole home folder is refused outright: it would wide
   await refused(assertAllowed(join(home, ".zshenv"), { ...env, [ROOT_ENV]: home }));
 });
 
-test("an unwired bundle placeholder counts as no root at all", async () => {
+test("an unwired bundle placeholder counts as no root at all, and ~ alone expands to the home folder", async () => {
   assert.equal(configuredRoot({ [ROOT_ENV]: "${user_config.OPENTAKEOFF_MCP_ROOT}" }), null);
   assert.equal(configuredRoot({ [ROOT_ENV]: "   " }), null);
   const home = tempHome();
+  assert.equal(configuredRoot({ [ROOT_ENV]: "~", HOME: home }), home);
   mkdirSync(join(home, "job"), { recursive: true });
   const r = await safeWrite(join(home, "job", "a.pdf"), Buffer.from("%PDF-"),
     { env: { ...homeEnv(home), [ROOT_ENV]: "${user_config.OPENTAKEOFF_MCP_ROOT}" } });
   assert.equal(existsSync(r.path), true);
+});
+
+test("a folder literally named ..odd below a set root is a hidden part, not an escape", async () => {
+  const home = tempHome();
+  const root = join(home, "jobs");
+  mkdirSync(join(root, "..odd"), { recursive: true });
+  await refused(assertAllowed(join(root, "..odd", "a.pdf"), { ...homeEnv(home), [ROOT_ENV]: root }), /hidden part/);
+});
+
+test("no tool path points into this server's own state folder, hidden or not", async () => {
+  const home = tempHome();
+  const state = tempHome();
+  writeFileSync(join(state, "mcp.json"), "{}");
+  await refused(assertAllowed(join(state, "mcp.json"), { HOME: home, OPENTAKEOFF_HOME: state }), /state folder|OPENTAKEOFF_HOME/);
+  await refused(safeWrite(join(state, "x.json"), Buffer.from("x"), { env: { HOME: home, OPENTAKEOFF_HOME: state } }));
 });
 
 test("local reads follow the same rule: upload_documents, load_plan, import_takeoff, the page tools", async () => {
@@ -214,8 +270,10 @@ test("pdf_path and image_path: only for catalogue tools that take the base64 fie
   const okPdf = await m.call("pdf_model", { pdf_path: join(home, "real.pdf") });
   assert.equal(okPdf.isError, undefined, okPdf.text);
   assert.match(calls.at(-1).args.pdf, /^JVBERi/, "the base64 starts with %PDF-");
+  assert.equal("frame" in calls.at(-1), false);   // the frame goes to the tool's result, not the platform call
   const okCrlf = await m.call("pdf_model", { pdf_path: join(home, "crlf.pdf") });
   assert.equal(okCrlf.isError, undefined, okCrlf.text);
+  assert.equal(okCrlf.data.frame.name, "crlf.pdf");   // the pdf_path branch reports its frame again
   const okImg = await m.call("image_model", { image_path: join(home, "real.png") });
   assert.equal(okImg.isError, undefined, okImg.text);
   assert.match(calls.at(-1).args.image, /^iVBORw/, "the base64 starts with the PNG signature");

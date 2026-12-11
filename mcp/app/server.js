@@ -632,6 +632,7 @@ async function runKaTool(client, kentucky, t, a, env) {
     const bytes = await readFile(f.path);
     if (!bytes.subarray(0, 1024).includes("%PDF-")) throw new Error(`${f.name} is not a PDF (no %PDF header in its first kilobyte)`);
     args.pdf = bytes.toString("base64");
+    frame = { source: "file", name: f.name };
   }
   delete args.image_path; delete args.sheet_image; delete args.pdf_path;
   const { via, data, quote } = await kentucky.callTool(t.name, args);

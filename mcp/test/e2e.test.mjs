@@ -10,10 +10,10 @@ import { rootCertificates } from "node:tls";
 import { AppClient, AppUnavailable } from "../app/client.js";
 import { createHash } from "node:crypto";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import { ROOT, pythonBin, startLocalApp, mcpClient } from "./harness.mjs";
+import { ROOT, pythonBin, startLocalApp, mcpClient, stageFixture } from "./harness.mjs";
 import { snapshot } from "../app/catalog.js";
 
-const PLAN = join(ROOT, "evals/mcp-workflow-bench/plan-set/control/sample-plan.pdf");
+const PLAN = stageFixture(join(ROOT, "evals/mcp-workflow-bench/plan-set/control/sample-plan.pdf"));
 const SHEET = "sample-plan.pdf";   // page 1 is the bare file name (the open-source sheet keys)
 const ready = spawnSync(pythonBin(), ["-c", "import fastapi, uvicorn, pypdfium2"], { cwd: join(ROOT, "backend") }).status === 0;
 const skip = ready ? false : `backend Python packages not importable with ${pythonBin()} (set OTP_PYTHON)`;

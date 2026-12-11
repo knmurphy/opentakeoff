@@ -59,13 +59,12 @@ async function remember(path, digest, env) {
   await writeFile(p, JSON.stringify(rows, null, 1) + "\n", { mode: 0o600 });
 }
 
-/** Is the file at `p` an export of ours? Unreadable or unknown counts as NO — an unknown file is the thing to protect. */
-export async function isOwnExport(p, env = process.env) {
+export async function isOwnExport(p, env = process.env, typedPath) {
   try {
     const real = await realpath(p);   // the key safeWrite remembers: the resolved path
     const bytes = await readFile(real);
     const rows = await ledger(env);
-    const known = rows[real] ?? rows[resolve(p)];   // resolved first, the pre-upgrade lexical key second
+    const known = rows[real] ?? rows[typedPath ?? resolve(p)];   // then the path as typed: pre-upgrade ledgers keyed it
     if (known && known.sha256 === sha(bytes)) return true;
     const start = bytes.subarray(0, 4096).toString("latin1");
     if (/^999\r?\nOpenTakeoff DXF export/.test(start)) return true;
@@ -81,21 +80,21 @@ export async function isOwnExport(p, env = process.env) {
   }
 }
 
-/** Throws unless `outPath` is safe to write: absent, an earlier export of ours, or explicitly consented to. */
-export async function assertWritable(outPath, overwrite, env = process.env) {
+export async function assertWritable(outPath, overwrite, env, typedPath) {
   if (overwrite === true) return;
   let st;
   try { st = await stat(outPath); } catch { return; }
   if (st.isDirectory()) throw new UnsafeWrite(`${outPath} is a directory — pass the full file path to write, not the folder.`);
-  if (await isOwnExport(outPath, env)) return;
+  if (await isOwnExport(outPath, env, typedPath)) return;
   throw new UnsafeWrite(`${outPath} already exists and is not an OpenTakeoff export, so writing there would destroy it. ` +
     "Save somewhere else, or pass overwrite: true if replacing that exact file is what you mean to do.");
 }
 
 /** Write `bytes` to `outPath` under the authorship rule, atomically; returns the absolute path and its hash. */
 export async function safeWrite(outPath, bytes, { overwrite = false, env = process.env } = {}) {
+  const typed = resolve(String(outPath));
   const abs = await assertAllowed(outPath, env);   // where, first: overwrite: true never lifts the location rule
-  await assertWritable(abs, overwrite, env);
+  await assertWritable(abs, overwrite, env, typed);
   await mkdir(dirname(abs), { recursive: true });
   const tmp = `${abs}.${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(tmp, bytes);

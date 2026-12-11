@@ -1,6 +1,9 @@
+// Don't silently destroy a file this server didn't write — and the write ledger keeps working across the
+// realpath change: exports recorded before it, keyed by the folder path the caller typed, still re-export.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { safeWrite, isOwnExport, UnsafeWrite } from "../../app/safewrite.js";
@@ -8,9 +11,10 @@ import { tempHome } from "./helpers.mjs";
 
 const setup = () => {
   const home = tempHome();
+  const state = tempHome();   // the server's own folder: no tool path may point into it
   const dir = join(home, "job");
   mkdirSync(dir, { recursive: true });
-  return { env: { OPENTAKEOFF_HOME: home }, dir };
+  return { env: { HOME: home, OPENTAKEOFF_HOME: state }, dir };
 };
 
 test("a new path is written and remembered as ours", async () => {
@@ -53,6 +57,23 @@ test("overwrite: true replaces deliberately; a directory is never a file", async
   await safeWrite(p, Buffer.from("replaced"), { env, overwrite: true });
   assert.equal(readFileSync(p, "utf8"), "replaced");
   await assert.rejects(safeWrite(dir, Buffer.from("x"), { env }), /is a directory/);
+});
+
+test("a pre-upgrade ledger keyed by the typed path (a symlinked folder) still re-exports without overwrite", async () => {
+  const base = mkdtempSync(join(tmpdir(), "otp-sw-"));
+  const real = join(base, "real-jobs");
+  const link = join(base, "jobs-link");
+  mkdirSync(real);
+  symlinkSync(real, link);
+  const p = join(link, "bid.xlsx");
+  writeFileSync(p, "the estimator asked for this again");
+  const state = tempHome();
+  // what the server before the realpath change recorded: resolve() of what the caller typed
+  const sha = (await import("node:crypto")).createHash("sha256").update("the estimator asked for this again").digest("hex");
+  writeFileSync(join(state, "mcp-writes.json"), JSON.stringify({ [p]: { sha256: sha, at: "2026-12-01T00:00:00Z" } }));
+  const r = await safeWrite(p, Buffer.from("the estimator asked for this again"), { env: { HOME: base, OPENTAKEOFF_HOME: state } });
+  assert.equal(r.bytes, 34);
+  assert.equal(await isOwnExport(p, { HOME: base, OPENTAKEOFF_HOME: state }), true);
 });
 
 test("the open-source server's stamps are recognised as ours", async () => {

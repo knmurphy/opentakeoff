@@ -7,13 +7,13 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ROOT, pythonBin, mcpClient } from "./harness.mjs";
+import { ROOT, pythonBin, mcpClient, stageFixture } from "./harness.mjs";
 import { startFreeApp } from "./os_parity/free_app.mjs";
 
 const ready = spawnSync(pythonBin(), ["-c", "import fastapi, uvicorn, pypdfium2"], { cwd: join(ROOT, "backend") }).status === 0;
 const skip = ready ? false : `backend Python packages not importable with ${pythonBin()} (set OTP_PYTHON)`;
-const MEP = join(ROOT, "backend/tests/fixtures/os/mep-set.pdf");
-const SAMPLE = join(ROOT, "backend/tests/fixtures/os/sample-plan.pdf");
+const MEP = stageFixture(join(ROOT, "backend/tests/fixtures/os/mep-set.pdf"));
+const SAMPLE = stageFixture(join(ROOT, "backend/tests/fixtures/os/sample-plan.pdf"));
 const OS = process.env.OPENTAKEOFF_OS_CHECKOUT;
 
 /** The open-source server's answers to the same calls on the same plan (only with OPENTAKEOFF_OS_CHECKOUT). */

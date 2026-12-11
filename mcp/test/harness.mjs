@@ -2,15 +2,29 @@
 // workspace and OPENTAKEOFF_HOME) and the opentakeoff-mcp server over stdio against it. Shared by the stdio e2e test
 // and evals/mcp-workflow-bench. Python: $OTP_PYTHON, else backend/.venv, else python3.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHmac, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+// The MCP server's file-access rule keys off every home it can find, and a checkout under a dot-prefixed folder
+// (.claude/worktrees/…) is inside one: repo fixtures are copied into a temp folder before the server sees them.
+const stagedFixtures = new Map();
+export function stageFixture(p) {
+  let copy = stagedFixtures.get(p);
+  if (!copy) {
+    copy = join(mkdtempSync(join(tmpdir(), "otp-fixture-")), basename(p));
+    copyFileSync(p, copy);
+    stagedFixtures.set(p, copy);
+  }
+  return copy;
+}
+
 export const MCP_ENTRY = join(ROOT, "mcp", "index.js");
 
 export function pythonBin() {

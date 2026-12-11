@@ -2,14 +2,14 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mcpClient, ROOT } from "../harness.mjs";
+import { mcpClient, ROOT, stageFixture } from "../harness.mjs";
 import { startFreeApp } from "./free_app.mjs";
 import { steps } from "./steps.mjs";
 import { runSteps } from "./run.mjs";
 
 export const PLANS = {
-  plan: join(ROOT, "evals/mcp-workflow-bench/plan-set/control/sample-plan.pdf"),
-  finish: join(ROOT, "backend/tests/fixtures/os/sample-finish-plan.pdf"),
+  plan: stageFixture(join(ROOT, "evals/mcp-workflow-bench/plan-set/control/sample-plan.pdf")),
+  finish: stageFixture(join(ROOT, "backend/tests/fixtures/os/sample-finish-plan.pdf")),
 };
 
 /** Run every step on a fresh free-account app; resolves { tools, results }. */

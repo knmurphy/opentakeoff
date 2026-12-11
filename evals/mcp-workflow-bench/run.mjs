@@ -48,7 +48,8 @@ function reference(set) {
   const pdf = join(root, ref.source.path);
   const sha = createHash("sha256").update(readFileSync(pdf)).digest("hex");
   if (sha !== ref.source.sha256) throw new Error(`${set}: fixture hash changed (expected ${ref.source.sha256}, got ${sha})`);
-  return { ref, pdf };
+  // the MCP server's file-access rule guards every home it can find: hand it a temp copy, not the repo path
+  return { ref, pdf: harness.stageFixture(pdf) };
 }
 
 const must = (r, what) => {
