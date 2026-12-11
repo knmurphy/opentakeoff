@@ -115,9 +115,10 @@ tools are listed and `list_kentucky_tools` says how to sign in.
   down. Set `OPENTAKEOFF_MCP_ROOT` — both Claude Desktop bundles ask for it as "File access root" (the
   release `.mcpb` and the app's one-click Connect Claude Desktop bundle) — and every read and write stays
   inside that one folder after symlinks are resolved. The root only narrows: the home rule still applies
-  below it (the root's own parts are your choice — a root like
-  `~/.local/share/jobs`), and a root holding a whole home folder or sitting in a hidden one is refused —
-  except at or under `~/.local/share`, whose systemd user and D-Bus service folders are still refused.
+  below it (the root's own parts are your choice — a root like `~/.local/share/jobs`), and a root holding a
+  whole home folder or sitting in a hidden one is refused — except at or under `~/.local/share` with a real
+  `~/.local` folder (a symlinked `~/.local` keeps its target guarded), whose systemd user and D-Bus service
+  folders are still refused.
 
   Known gaps, on purpose or unverified: reads are not extension-checked, so a script another program runs can
   still be read (the write side of that class is closed by the extension rule); a hard link to a hidden file

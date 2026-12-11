@@ -474,14 +474,18 @@ test("a root only narrows: nothing a root allows is refused without one (invaria
   mkdirSync(join(home, "dotfiles", "ssh"), { recursive: true });
   writeFileSync(join(home, "dotfiles", "ssh", "id_ed25519"), "key material");
   symlinkSync(join(home, "dotfiles", "ssh"), join(home, ".ssh"));
+  mkdirSync(join(home, ".keys"));                                  // a real hidden folder, no symlink anywhere
+  writeFileSync(join(home, ".keys", "id"), "key material");
   const probes = [
     join(home, "dotfiles", "bashrc.d", "x.json"),      // root ~/.bashrc.d -> ~/dotfiles/bashrc.d, a write
     join(home, ".bashrc.d", "x.json"),
     join(home, "dotfiles", "ssh", "id_ed25519"),       // root ~/.ssh -> ~/dotfiles/ssh, a read
     join(home, ".ssh", "id_ed25519"),
+    join(home, ".keys", "id"),                         // root ~/.keys, a real hidden folder, a read
     join(home, "jobs", "a.pdf"),
   ];
-  for (const root of [join(home, ".bashrc.d"), join(home, ".ssh"), join(home, "jobs")]) {
+  for (const root of [join(home, ".bashrc.d"), join(home, ".ssh"), join(home, ".keys"),
+    join(home, "dotfiles", "bashrc.d"), join(home, "jobs")]) {
     for (const p of probes) {
       let withRoot = "refused";
       try { await assertAllowed(p, { ...homeEnv(home), [ROOT_ENV]: root }); withRoot = "allowed"; } catch { /* refused */ }
