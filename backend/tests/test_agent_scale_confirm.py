@@ -208,7 +208,7 @@ def test_a_person_confirming_between_the_agents_check_and_write_is_not_overwritt
             checked.set()
             threading.Thread(target=person_confirms).start()
             # With the gap open the person's write lands here; with the lock held it blocks until the agent has written.
-            person_done.wait(0.5)
+            person_done.wait(2)
         return verdict
 
     monkeypatch.setattr(main, "_person_confirmed", check_then_let_the_person_in)
