@@ -103,22 +103,26 @@ tools are listed and `list_kentucky_tools` says how to sign in.
 - **file access**: every caller-supplied path — plan reads, uploads, export writes — passes one rule
   ([`app/confinement.js`](app/confinement.js); `connection_status` reports the mode): with no root set, nothing is
   read or written in a hidden (dot-prefixed) folder, a startup folder (`~/Library/LaunchAgents`, the Windows
-  Startup and PowerShell profile folders) or a shell startup file under the home folder — for the path as typed
-  and as resolved (a startup file's symlink target or hard link is the same file), for every home the host or the
-  OS names, for spellings the filesystem folds together (case, long s, Kelvin k, ligatures), however the path is
-  spelled, and whatever `overwrite` says. A path can arrive in text inside a received file, and those are the
-  places a written file becomes code that runs at the next sign-in. Job folders anywhere else, including iCloud
-  and OneDrive, work as before, and the server's own state folder is off-limits to tool paths. Set
-  `OPENTAKEOFF_MCP_ROOT` — both Claude Desktop bundles ask for it as "File access root" (the release `.mcpb` and
-  the app's one-click Connect Claude Desktop bundle) — and every read and write stays inside that one folder
-  after symlinks are resolved. The root only narrows: the home rule still applies below it (the root's own
-  parts, a root like `~/.local/share/jobs`, are your choice), and a root holding a whole home folder or sitting
-  in a hidden one is refused — except at or under `~/.local/share`, whose systemd user and D-Bus service
-  folders are still refused.
+  Startup and PowerShell profile folders, the Linux autostart, the systemd user and D-Bus service folders,
+  fish's vendor conf, nvim's site) or a shell startup file under the home folder — for the path as typed, as
+  resolved and as physically located (a startup file's symlink target or hard link is the same file, and a
+  symlinked dot-entry like `~/.config -> ~/dotfiles/config` guards its whole target), for every home the host
+  or the OS names, for spellings the filesystem folds together (case, long s, Kelvin k, ligatures), however
+  the path is spelled, and whatever `overwrite` says. Job folders anywhere else, including iCloud and
+  OneDrive, work as before, and the server's own state folder is off-limits to tool paths. A write must also
+  end in a plan or export extension — `.pdf .xlsx .docx .html .csv .dxf .json` — matching the format being
+  saved, so no script or config file is ever laid down. Set `OPENTAKEOFF_MCP_ROOT` — both Claude Desktop
+  bundles ask for it as "File access root" (the release `.mcpb` and the app's one-click Connect Claude
+  Desktop bundle) — and every read and write stays inside that one folder after symlinks are resolved. The
+  root only narrows: the home rule still applies below it (the root's own parts are your choice — a root like
+  `~/.local/share/jobs`, or inside a symlinked dot-entry's target), and a root holding a whole home folder or
+  sitting in a hidden one is refused — except at or under `~/.local/share`, whose systemd user and D-Bus
+  service folders are still refused.
 
-  Known gaps, on purpose or unverified: a hard link to a hidden file that is not a startup file has a non-hidden
-  path and passes; a non-startup file that a startup file sources (`.zshrc` reading `~/theme`) can be written;
-  the Windows folders are matched by path, not tested on Windows itself.
+  Known gaps, on purpose or unverified: reads are not extension-checked, so a script another program runs can
+  still be read (the write side of that class is closed by the extension rule); a hard link to a hidden file
+  that is not a startup file has a non-hidden path and passes; the Windows folders are matched by path, not
+  tested on Windows itself.
 - **safewrite**: an export saved with `save_to` overwrites only a file this server wrote (a SHA-256 ledger, plus the
   open-source server's PDF/DXF/JSON stamps); anything else needs `overwrite: true` — which never lifts the
   file-access rule above.

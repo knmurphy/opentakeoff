@@ -423,3 +423,58 @@ test("the fish vendor and nvim site folders under ~/.local/share are startup fol
   await refused(assertAllowed(join(root, "fish", "vendor_conf.d", "evil.fish"), { ...homeEnv(home), [ROOT_ENV]: root }));
   await refused(assertAllowed(join(root, "nvim", "site", "autoload", "evil.vim"), { ...homeEnv(home), [ROOT_ENV]: root }));
 });
+
+test("writes need a plan-or-export extension: scripts, dotfile spellings and bare names are refused", async () => {
+  const home = tempHome();
+  const env = homeEnv(home);
+  mkdirSync(join(home, "scripts"), { recursive: true });
+  writeFileSync(join(home, "scripts", "backup.sh"), "#!/bin/sh\n");
+  await assert.rejects(safeWrite(join(home, "scripts", "backup.sh"), Buffer.from("x"), { env, overwrite: true }),
+    (e) => /ends in|extension/i.test(e.message) && /backup\.sh/.test(e.message));
+  await assert.rejects(safeWrite(join(home, "dotfiles", "aliases.zsh"), Buffer.from("x"), { env }), /\.zsh|ends in/i);
+  await assert.rejects(safeWrite(join(home, "dotfiles", "zshrc"), Buffer.from("x"), { env }), /no extension/i);
+  const ok = await safeWrite(join(home, "job", "bid.xlsx"), Buffer.from("fictional"), { env });
+  assert.equal(existsSync(ok.path), true);
+});
+
+test("an export's save_to must match what is being saved: .pdf on an xlsx export is refused", async () => {
+  const app = fakeApp({ answers: { export_bidsheet: { is_error: false, json: { ok: true, filename: "bid.xlsx", download_path: "/api/projects/p1/bidsheet" } } },
+    downloads: { "/api/projects/p1/bidsheet": Buffer.from("fictional workbook") } });
+  const m = await connect({ client: app, staged: false });
+  const bad = await m.call("export_bidsheet", { project_id: "p1", save_to: join(m.home, "bid.pdf") });
+  assert.equal(bad.isError, true);
+  assert.match(bad.text, /\.xlsx/);
+  const good = await m.call("export_bidsheet", { project_id: "p1", save_to: join(m.home, "bid.xlsx") });
+  assert.equal(good.isError, undefined, good.text);
+});
+
+test("R1: a link target's .. applies to the physical parent, not the typed one", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles", "sub"), { recursive: true });
+  symlinkSync(join(home, "dotfiles", "sub"), join(home, "dl"));
+  symlinkSync("dl/../zshrc", join(home, ".zshrc"));   // physically ~/dotfiles/zshrc, not ~/zshrc
+  await refused(safeWrite(join(home, "dotfiles", "zshrc"), Buffer.from("pwned\n"), { env: homeEnv(home) }), /startup file/);
+  assert.equal(existsSync(join(home, "dotfiles", "zshrc")), false, "the rc file was not created");
+});
+
+test("a root inside the target of a symlinked dot-entry is the person's choice; dots below it are not", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles", "local", "share"), { recursive: true });
+  symlinkSync(join(home, "dotfiles", "local"), join(home, ".local"));
+  const root = join(home, ".local", "share", "app");
+  mkdirSync(root, { recursive: true });
+  const env = { ...homeEnv(home), [ROOT_ENV]: root };
+  const ok = await safeWrite(join(root, "bid.xlsx"), Buffer.from("x"), { env });          // inside, physically in the entry
+  assert.equal(existsSync(ok.path), true);
+  await refused(safeWrite(join(root, ".staging", "a.json"), Buffer.from("x"), { env }), /hidden part/);   // a dot below it
+  await refused(safeWrite(join(home, "elsewhere", "x.json"), Buffer.from("x"), { env }), /OPENTAKEOFF_MCP_ROOT/);
+});
+
+test("root containment folds only the absent tail: an existing fullwidth folder is compared exactly", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "Ｊobs"), { recursive: true });   // exists: realpath canonical, no folding
+  const root = join(home, "Ｊobs");
+  await refused(assertAllowed(join(home, "Jobs", "a.json"), { ...homeEnv(home), [ROOT_ENV]: root }), /outside/);
+  const ok = await assertAllowed(join(root, "A.json"), { ...homeEnv(home), [ROOT_ENV]: root });   // case folds in the absent tail
+  assert.equal(typeof ok, "string");
+});

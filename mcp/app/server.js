@@ -490,6 +490,10 @@ async function present(client, spec, res, local, env) {
     data = { ...data, note: data.note || `Nothing to export yet: ${data.reason}.` };
   } else if (spec.kind === "binary" && data?.download_path) {
     if (local.save_to) {
+      const want = path.extname(String(local.save_to)).slice(1).toLowerCase();
+      const got = path.extname(String(data.filename || "")).slice(1).toLowerCase();
+      if (got && got !== want) return fail(
+        `${local.save_to} ends in ${want ? `.${want}` : "no extension"}, but this export is "${data.filename}" — a .${got} file. Save it with its own extension.`);
       const bytes = await client.download(data.download_path);
       const saved = await safeWrite(local.save_to, bytes, { overwrite: local.overwrite === true, env });
       data = { ...data, saved_to: saved.path, saved_bytes: saved.bytes,

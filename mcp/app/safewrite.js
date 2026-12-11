@@ -15,7 +15,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { homeDir } from "./discovery.js";
-import { assertAllowed } from "./confinement.js";
+import { assertAllowed, writeExtensionViolation } from "./confinement.js";
 
 export const PDF_PRODUCER = "OpenTakeoff";
 const LEDGER = "mcp-writes.json";
@@ -93,8 +93,10 @@ export async function assertWritable(outPath, overwrite, env, typedPath) {
 /** Write `bytes` to `outPath` under the authorship rule, atomically; returns the absolute path and its hash. */
 export async function safeWrite(outPath, bytes, { overwrite = false, env = process.env } = {}) {
   const typed = resolve(String(outPath));
-  const abs = await assertAllowed(outPath, env);   // where, first: overwrite: true never lifts the location rule
-  await assertWritable(abs, overwrite, env, typed);
+  const abs = await assertAllowed(outPath, env);    // where, first: overwrite: true never lifts the location rule
+  await assertWritable(abs, overwrite, env, typed); // then the authorship rule (a directory says so before anything else)
+  const badExt = writeExtensionViolation(abs);      // then what: an export is a plan or export file, not a script
+  if (badExt) throw new UnsafeWrite(badExt);
   await mkdir(dirname(abs), { recursive: true });
   const tmp = `${abs}.${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(tmp, bytes);

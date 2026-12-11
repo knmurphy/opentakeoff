@@ -29,6 +29,18 @@ import { homeDir } from "./discovery.js";
 
 export const ROOT_ENV = "OPENTAKEOFF_MCP_ROOT";
 
+/** The file extensions this server's writes actually are: an export is one of these, nothing else. */
+export const WRITE_EXTENSIONS = ["pdf", "xlsx", "docx", "html", "csv", "dxf", "json"];
+
+/** Why `p` cannot be a write target on extension grounds, or null. */
+export function writeExtensionViolation(p) {
+  const ext = path.extname(String(p)).slice(1).toLowerCase();
+  if (WRITE_EXTENSIONS.includes(ext)) return null;
+  return `${p}: this server writes plan and export files, so the file name must end in one of ` +
+    WRITE_EXTENSIONS.map((e) => `.${e}`).join(" ") +
+    (ext ? ` (it ends in ".${ext}")` : " (it has no extension)") +
+    ". A script or config file is not something an export tool should lay down.";
+}
 export class ForbiddenPath extends Error {}
 
 /** The startup and profile folders this server never touches, as paths under a home folder. */
@@ -85,8 +97,13 @@ const funder = (p, base) => {
 
 /** case-only containment for a set root: realpath has spoken for what exists; only case folds in the tails */
 const underRoot = (p, base) => {
-  const rel = path.relative(foldCase(base), foldCase(p));
-  return !(rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel));
+  // exact first: what exists, realpath has already said; only an as-typed tail that does not exist yet folds
+  let rel = path.relative(base, p);
+  if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) {
+    rel = path.relative(foldCase(base), foldCase(p));
+    if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) return false;
+  }
+  return true;
 };
 
 /** Every home a host or the OS might mean, deduplicated: the rule applies under any of them. */
@@ -140,23 +157,27 @@ async function realTarget(p) {
 async function physicalPath(p, hops = 40) {
   const abs = path.resolve(String(p));
   const root = path.parse(abs).root;
-  const parts = abs.slice(root.length).split(path.sep).filter(Boolean);
-  let phys = root;
-  for (let i = 0; i < parts.length; i++) {
-    const next = path.join(phys, parts[i]);
+  const queue = abs.slice(root.length).split(path.sep).filter((x) => x && x !== ".");
+  let cur = root;
+  while (queue.length) {
+    const name = queue.shift();
+    if (name === "..") { cur = path.dirname(cur); continue; }        // applies to the physical parent, not the typed one
+    const next = path.join(cur, name);
     let st;
-    try { st = await lstat(next); } catch { return path.join(phys, ...parts.slice(i)); }   // missing: as typed from here
+    try { st = await lstat(next); } catch { return path.join(cur, name, ...queue); }   // missing: as typed from here
     if (st.isSymbolicLink()) {
-      if (hops-- <= 0) return path.join(phys, ...parts.slice(i));                          // loop or deep chain: stop here
+      if (hops-- <= 0) return path.join(cur, name, ...queue);                          // loop or deep chain: stop here
       let to;
-      try { to = await readlink(next); } catch { return path.join(phys, ...parts.slice(i)); }
-      const target = path.isAbsolute(to) ? to : path.join(phys, to);                       // relative: against the physical parent
-      phys = await physicalPath(target, hops);
+      try { to = await readlink(next); } catch { return path.join(cur, name, ...queue); }
+      const tRoot = path.parse(to).root;
+      const tParts = to.slice(tRoot.length).split(path.sep).filter((x) => x && x !== ".");
+      if (tRoot) cur = tRoot;                                        // an absolute target restarts from its root
+      queue.unshift(...tParts);                                      // its components (a leading .. included) continue the walk
     } else {
-      phys = next;
+      cur = next;
     }
   }
-  return phys;
+  return cur;
 }
 
 /** Autostart folders that do not sit under a home: $XDG_CONFIG_HOME/autostart and a redirected OneDrive. */
@@ -196,7 +217,8 @@ async function protectedSet(env) {
       const mtimes = await Promise.all(watch.map(async (rel) => {
         try { return (await stat(path.join(h, ...rel.split("/")))).mtimeMs; } catch { return 0; }
       }));
-      return [names, mtimes];
+      const own = (await stat(h)).mtimeMs;
+      return [names, [own, ...mtimes]];
     } catch { return [[], []]; }
   }));
   if (typeof env.ZDOTDIR === "string" && env.ZDOTDIR.trim()) {
@@ -298,6 +320,7 @@ export async function assertAllowed(p, env = process.env) {
   }
   const unique = (list) => list.filter((f, i, a) => a.findIndex((x) => fold(x) === fold(f)) === i);
   const root = configuredRoot(env);
+  let rootPhys = null;
   let roots = [];
   if (root) {
     roots = unique([root, await realTarget(root)]);
@@ -306,15 +329,28 @@ export async function assertAllowed(p, env = process.env) {
       `${ROOT_ENV} (${root}) holds the whole home folder (${held}), so it would widen what this server may touch ` +
       "instead of narrowing it. Point it at one folder inside your files — the job folder itself — not the home " +
       "folder or anything above it.");
+    // a root whose physical path sits at or inside the target of a symlinked dot-entry (~/.local ->
+    // ~/dotfiles/local, root ~/.local/share/app) is the person's choice too: the entry's own parts are chosen
+    rootPhys = await physicalPath(root);
+    let viaDotEntry = false;
+    for (const h of homes) {
+      if (viaDotEntry) break;
+      try {
+        for (const e of await readdir(h, { withFileTypes: true })) {
+          if (!e.name.startsWith(".") || !e.isSymbolicLink()) continue;
+          if (funder(rootPhys, await physicalPath(path.join(h, e.name)))) { viaDotEntry = true; break; }
+        }
+      } catch { /* home not readable here */ }
+    }
     for (const rf of roots) {
       for (const h of homes) {
         if (!funder(rf, h)) continue;
         const rel = path.relative(fold(h), fold(rf));
         const localShare = rel === ".local/share" || rel.startsWith(".local/share" + path.sep);
-        if (!localShare && rel.split(path.sep).some((c) => c.startsWith("."))) throw new ForbiddenPath(
+        if (!localShare && !viaDotEntry && rel.split(path.sep).some((c) => c.startsWith("."))) throw new ForbiddenPath(
           `${ROOT_ENV} (${root}) sits in a hidden folder of its own (~/${rel}), which would lift the rule the person ` +
           "is opting into: hidden folders hold startup files, credentials and app state. Point it at an open folder, " +
-          "or at one under ~/.local/share.");
+          "at one under ~/.local/share, or inside a symlinked dot-entry's target.");
       }
     }
     // realpath has spoken for what exists; only case folds in the as-typed tails, so a spelling the filesystem
@@ -342,7 +378,7 @@ export async function assertAllowed(p, env = process.env) {
       `${f} is a shell or session startup file under a home folder, which this server never reads or writes, whatever ` +
       "root is set and however it is spelled (its symlink target or a hard link counts as the same file): writing one " +
       "is how injected text becomes code that runs at the next sign-in.");
-    const hit = guard.dirs.find((d) => funder(f, d.dir));
+    const hit = guard.dirs.find((d) => funder(f, d.dir) && !(rootPhys && funder(rootPhys, d.dir)));   // a root inside a symlinked dot-entry opens that entry's own ground
     if (hit) throw new ForbiddenPath(
       `${f} is in ${hit.label} (${hit.dir}), which this server never reads or writes wherever it physically sits: ` +
       `a file placed there runs at the next sign-in, which is how injected text becomes code. ${optIn(!!root)}`);

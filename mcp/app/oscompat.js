@@ -354,6 +354,10 @@ export async function runOs(name, args, ctx) {
     if (res.is_error) return res;
     const data = res.json || {};
     if (!data.download_path || data.nothing_to_export) return res;     // an empty export is not saved as a deliverable
+    const want = path.extname(String(p)).slice(1).toLowerCase();       // the name must match what is being saved
+    const got = path.extname(String(data.filename || "")).slice(1).toLowerCase();
+    if (got && got !== want) return ctx.fail(
+      `${p} ends in ${want ? `.${want}` : "no extension"}, but this export is "${data.filename}" — a .${got} file. Save it with its own extension.`);
     const bytes = await ctx.client.download(data.download_path);
     const saved = await ctx.save(p, bytes, a.overwrite === true);
     return { ...res, json: { ...data, path: saved.path, saved_to: saved.path, bytes: saved.bytes } };
@@ -1605,6 +1609,8 @@ export async function runOs(name, args, ctx) {
       const out = a.path || a.save_to;
       const counts = { conditions: (doc.conditions || []).length, shapes: (doc.shapes || []).length, sheets: (doc.sheets || []).length };
       if (!out) return ctx.ok(doc);
+      if (path.extname(out).slice(1).toLowerCase() !== "json") return ctx.fail(
+        `${out}: the takeoff file is JSON — save it as .json (it is the canvas file import_takeoff reads back).`);
       const saved = await ctx.save(out, Buffer.from(JSON.stringify(doc)), a.overwrite === true);
       return ctx.ok({ ok: true, path: saved.path, saved_to: saved.path, bytes: saved.bytes, ...counts,
         note: counts.shapes ? "The takeoff file is saved: import_takeoff reads it back." : "Saved, but the takeoff has no shapes yet." });
@@ -1635,6 +1641,8 @@ export async function runOs(name, args, ctx) {
           + (unconfirmed.length ? ` The scale of ${unconfirmed.length} sheet(s) is not yet confirmed by a person: say so with the quantities.` : "") };
       const outPath = a.path || a.save_to;
       if (!outPath) return ctx.ok(report);
+      if (path.extname(outPath).slice(1).toLowerCase() !== "json") return ctx.fail(
+        `${outPath}: the report is JSON — save it as .json.`);
       const saved = await ctx.save(outPath, Buffer.from(JSON.stringify(report, null, 1)), a.overwrite === true);
       return ctx.ok({ ...report, path: saved.path, saved_to: saved.path, bytes: saved.bytes });
     }
@@ -1806,6 +1814,8 @@ async function pageTool(name, a, ctx, sheetId) {
   };
   const out = async (bytes, p, def) => {
     const target = p || def;
+    if (path.extname(target).slice(1).toLowerCase() !== "pdf") throw new Error(
+      `${target}: the page tools write a PDF — save it as .pdf.`);
     const saved = await ctx.save(target, Buffer.from(bytes), a.overwrite === true);
     return saved.path;
   };
