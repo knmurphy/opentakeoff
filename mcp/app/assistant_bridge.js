@@ -10,19 +10,30 @@ const LISTEN_DEFAULT_S = 45;
 const LISTEN_MAX_S = 240;
 const MAX_TEXT = 2e4;
 const DEFAULT_ORIGINS = ["https://opentakeoff.kentucky-ai.com"];
+// A pairing code works for ten minutes, or until five wrong codes have been tried against it, whichever comes first;
+// across all codes, at most PAIR_RATE_MAX wrong codes are accepted per PAIR_RATE_WINDOW_MS.
+const PAIR_CODE_TTL_MS = 10 * 60 * 1e3;
+const PAIR_MAX_FAILURES = 5;
+const PAIR_RATE_WINDOW_MS = 60 * 1e3;
+const PAIR_RATE_MAX = 10;
+// Exact origins only. Another origin (a local canvas dev server, say) goes in OPENTAKEOFF_ASSISTANT_ORIGINS, comma separated.
 function originAllowed(origin, extra = []) {
   if (!origin) return false;
-  if (DEFAULT_ORIGINS.includes(origin) || extra.includes(origin)) return true;
-  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin) || /^https:\/\/deploy-preview-\d+--opentakeoff\.netlify\.app$/.test(origin);
+  return DEFAULT_ORIGINS.includes(origin) || extra.includes(origin);
 }
 class AssistantBridge {
-  constructor(client, extraOrigins = (process.env.OPENTAKEOFF_ASSISTANT_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean)) {
+  constructor(client, extraOrigins = (process.env.OPENTAKEOFF_ASSISTANT_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean), { now = Date.now } = {}) {
     this.client = client;
     this.extraOrigins = extraOrigins;
+    this.now = now;
   }
   server = null;
   port = 0;
   code = "";
+  codeAt = 0;
+  codeFailures = 0;
+  rateStart = 0;
+  rateFailures = 0;
   token = "";
   paired = false;
   state = "paused";
@@ -40,11 +51,13 @@ class AssistantBridge {
     if (!this.server) await this.listen();
     if (!this.paired) {
       this.code = randomCode();
+      this.codeAt = this.now();
+      this.codeFailures = 0;
       this.token = randomBytes(18).toString("base64url");
     }
     this.lastUserAt = Date.now();
     this.setState("listening");
-    return { port: this.port, code: this.code, link: `${ASSISTANT_APP_URL}#assistant=${this.port}.${this.code}`, powered_by: this.client(), already_paired: this.paired };
+    return { port: this.port, code: this.code, link: `${ASSISTANT_APP_URL}#assistant=${this.port}.${this.code}`, powered_by: this.client(), already_paired: this.paired, code_expires_in_s: PAIR_CODE_TTL_MS / 1e3 };
   }
   listen() {
     return new Promise((resolve, reject) => {
@@ -180,7 +193,20 @@ class AssistantBridge {
           code = String(JSON.parse(raw).code || "").trim().toUpperCase();
         } catch {
         }
+        const now = this.now();
+        if (now - this.rateStart >= PAIR_RATE_WINDOW_MS) {
+          this.rateStart = now;
+          this.rateFailures = 0;
+        }
+        if (this.rateFailures >= PAIR_RATE_MAX) {
+          const wait = Math.ceil((this.rateStart + PAIR_RATE_WINDOW_MS - now) / 1e3);
+          res.writeHead(429, { "content-type": "application/json", "retry-after": String(wait) }).end(JSON.stringify({ error: `Too many wrong codes \u2014 wait ${wait} seconds, then ask your AI for a fresh one (assistant_open).` }));
+          return;
+        }
+        if (this.code && now - this.codeAt >= PAIR_CODE_TTL_MS) this.code = "";
         if (!this.code || code !== this.code) {
+          this.rateFailures++;
+          if (this.code && ++this.codeFailures >= PAIR_MAX_FAILURES) this.code = "";
           json(401, { error: "That code doesn't match \u2014 ask your AI for a fresh one (assistant_open)." });
           return;
         }
@@ -264,5 +290,9 @@ export {
   LISTEN_DEFAULT_S,
   LISTEN_MAX_S,
   PORTS,
-  originAllowed
+  originAllowed,
+  PAIR_CODE_TTL_MS,
+  PAIR_MAX_FAILURES,
+  PAIR_RATE_MAX,
+  PAIR_RATE_WINDOW_MS
 };

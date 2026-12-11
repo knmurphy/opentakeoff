@@ -49,6 +49,7 @@ and token. A hosted connection uses an explicit HTTPS URL and its own configured
 | `OPENTAKEOFF_KA_KEY` | a Kentucky AI Marketplace API key for the Kentucky AI tools when you cannot sign in |
 | `OPENTAKEOFF_MCP_STAGED_TOOLS` | `0` lists every tool at once |
 | `OPENTAKEOFF_KA_POLL_S` | how often the Kentucky AI catalogue is checked (default 300 s) |
+| `OPENTAKEOFF_ASSISTANT_ORIGINS` | extra page origins, comma separated, that may pair with the Assistant window bridge (for example `http://localhost:5173` for a local canvas dev server); the bridge always admits `https://opentakeoff.kentucky-ai.com` and no other origin. A pairing code lasts 10 minutes or 5 wrong tries; `assistant_open` mints a fresh one |
 
 ## Staged tools
 
