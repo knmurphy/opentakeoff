@@ -69,8 +69,10 @@ Every tool runs through the app's own guards — the same ones the in-app Assist
   placements unless you pass \`variant_guard\`, \`exclude\` rects, or a larger seed.
 - **Files.** An export saved with \`save_to\` never overwrites a file this server did not write unless you pass
   \`overwrite: true\` — and no path lands in a hidden (dot-prefixed) folder or a startup folder under the person's
-  home folder, reads included, however it is spelled. \`connection_status\` says the file-access mode; the person can
-  set \`OPENTAKEOFF_MCP_ROOT\` to hold every read and write to one folder.
+  home folder, reads included, however it is spelled. The name must end in a plan or export extension
+  (.pdf .xlsx .docx .html .csv .dxf .json .zip) matching what is being saved, so no shell, launchd or config
+  file name is ever written. \`connection_status\` says the file-access mode; the person can set
+  \`OPENTAKEOFF_MCP_ROOT\` to hold every read and write to one folder.
 - **Estimate revisions.** An estimate write carries the revision this session last read; a person's change in between
   conflicts (409) instead of being overwritten — read again, then decide.`,
   },

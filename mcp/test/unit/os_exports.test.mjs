@@ -4,7 +4,7 @@
 // the Estimate workbook and answers ok:true (complete:false while lines are unpriced), or an honest error.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, realpathSync } from "node:fs";
+import { readFileSync, writeFileSync, realpathSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { connect, fakeApp, tempHome } from "./helpers.mjs";
 
@@ -93,4 +93,32 @@ test("export_estimate with no estimate lines writes nothing and says so (ok:fals
   assert.equal(r.data.written, false);
   assert.match(r.data.note, /No estimate file was written: the estimate has no lines yet.*send_takeoff_to_estimate/);
   assert.equal(app.calls.filter((c) => c.download).length, 0, "no file was fetched or saved");
+});
+
+test("an extension mismatch fails the OS export tools with an error, and nothing is written", async () => {
+  const wrong = (name, file, answer, dl, wrongExt) => async () => {
+    const home = tempHome();
+    const app = fakeApp({ answers: { [answer]: { is_error: false, json: { ok: true, filename: file, download_path: dl } } },
+      downloads: { [dl]: Buffer.from("fictional bytes") } });
+    const m = await connect({ client: app, staged: false });
+    const r = await m.call(name, { project_id: "p1", path: join(home, `out.${wrongExt}`) });
+    assert.equal(r.isError, true, `${name}: ${r.text}`);
+    assert.match(r.text, new RegExp(file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.equal(readdirSync(home).length, 0, `${name}: nothing was written`);
+  };
+  await wrong("export_estimate", "Fictional Estimate.xlsx", "export_takeoff", "/est", "pdf")();
+  await wrong("export_proposal", "Fictional Proposal.pdf", "export_proposal", "/prop", "docx")();
+  await wrong("export_marked_pdf", "Fictional Marked Set.pdf", "export_marked_set", "/marked", "xlsx")();
+  await wrong("export_dxf", "Fictional Sheets.zip", "export_dxf", "/dxf", "dxf")();
+});
+
+test("a multi-sheet dxf set (a zip) saves with its own extension", async () => {
+  const home = tempHome();
+  const app = fakeApp({ answers: { export_dxf: { is_error: false, json: { ok: true, filename: "Fictional Sheets.zip", download_path: "/dxf" } } },
+    downloads: { "/dxf": Buffer.from("PK\u0003\u0004fictional") } });
+  const m = await connect({ client: app, staged: false });
+  const r = await m.call("export_dxf", { project_id: "p1", path: join(home, "sheets.zip") });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(existsSync(join(home, "sheets.zip")), true);
+  assert.equal(r.data.saved_to, realpathSync(join(home, "sheets.zip")));
 });

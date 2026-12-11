@@ -457,18 +457,6 @@ test("R1: a link target's .. applies to the physical parent, not the typed one",
   assert.equal(existsSync(join(home, "dotfiles", "zshrc")), false, "the rc file was not created");
 });
 
-test("a root inside the target of a symlinked dot-entry is the person's choice; dots below it are not", async () => {
-  const home = tempHome();
-  mkdirSync(join(home, "dotfiles", "local", "share"), { recursive: true });
-  symlinkSync(join(home, "dotfiles", "local"), join(home, ".local"));
-  const root = join(home, ".local", "share", "app");
-  mkdirSync(root, { recursive: true });
-  const env = { ...homeEnv(home), [ROOT_ENV]: root };
-  const ok = await safeWrite(join(root, "bid.xlsx"), Buffer.from("x"), { env });          // inside, physically in the entry
-  assert.equal(existsSync(ok.path), true);
-  await refused(safeWrite(join(root, ".staging", "a.json"), Buffer.from("x"), { env }), /hidden part/);   // a dot below it
-  await refused(safeWrite(join(home, "elsewhere", "x.json"), Buffer.from("x"), { env }), /OPENTAKEOFF_MCP_ROOT/);
-});
 
 test("root containment folds only the absent tail: an existing fullwidth folder is compared exactly", async () => {
   const home = tempHome();
@@ -477,4 +465,49 @@ test("root containment folds only the absent tail: an existing fullwidth folder 
   await refused(assertAllowed(join(home, "Jobs", "a.json"), { ...homeEnv(home), [ROOT_ENV]: root }), /outside/);
   const ok = await assertAllowed(join(root, "A.json"), { ...homeEnv(home), [ROOT_ENV]: root });   // case folds in the absent tail
   assert.equal(typeof ok, "string");
+});
+
+test("a root only narrows: nothing a root allows is refused without one (invariant)", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles", "bashrc.d"), { recursive: true });
+  symlinkSync(join(home, "dotfiles", "bashrc.d"), join(home, ".bashrc.d"));
+  mkdirSync(join(home, "dotfiles", "ssh"), { recursive: true });
+  writeFileSync(join(home, "dotfiles", "ssh", "id_ed25519"), "key material");
+  symlinkSync(join(home, "dotfiles", "ssh"), join(home, ".ssh"));
+  const probes = [
+    join(home, "dotfiles", "bashrc.d", "x.json"),      // root ~/.bashrc.d -> ~/dotfiles/bashrc.d, a write
+    join(home, ".bashrc.d", "x.json"),
+    join(home, "dotfiles", "ssh", "id_ed25519"),       // root ~/.ssh -> ~/dotfiles/ssh, a read
+    join(home, ".ssh", "id_ed25519"),
+    join(home, "jobs", "a.pdf"),
+  ];
+  for (const root of [join(home, ".bashrc.d"), join(home, ".ssh"), join(home, "jobs")]) {
+    for (const p of probes) {
+      let withRoot = "refused";
+      try { await assertAllowed(p, { ...homeEnv(home), [ROOT_ENV]: root }); withRoot = "allowed"; } catch { /* refused */ }
+      if (withRoot === "allowed") {
+        await assertAllowed(p, homeEnv(home));   // the invariant: no root may widen what is allowed
+      }
+    }
+  }
+});
+
+test("a root inside a symlinked dot-entry's target is refused: a root may only narrow", async () => {
+  const home = tempHome();
+  mkdirSync(join(home, "dotfiles", "local", "share"), { recursive: true });
+  symlinkSync(join(home, "dotfiles", "local"), join(home, ".local"));
+  const root = join(home, ".local", "share", "app");
+  mkdirSync(root, { recursive: true });
+  await refused(assertAllowed(join(root, "bid.xlsx"), { ...homeEnv(home), [ROOT_ENV]: root }));   // the entry's target stays guarded
+  const plain = tempHome();                                     // a real ~/.local, not a symlink: the one hidden ground a root may sit in
+  const localShare = join(plain, ".local", "share", "jobs");
+  mkdirSync(localShare, { recursive: true });
+  const ok = await safeWrite(join(localShare, "bid.xlsx"), Buffer.from("x"), { env: { ...homeEnv(plain), [ROOT_ENV]: localShare } });
+  assert.equal(existsSync(ok.path), true);
+});
+
+test("a multi-sheet export set arrives as a zip, and the name must still match", async () => {
+  const home = tempHome();
+  const zipped = await safeWrite(join(home, "sheets.zip"), Buffer.from("PK\u0003\u0004fictional"), { env: homeEnv(home) });
+  assert.equal(existsSync(zipped.path), true);
 });

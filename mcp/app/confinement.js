@@ -30,7 +30,7 @@ import { homeDir } from "./discovery.js";
 export const ROOT_ENV = "OPENTAKEOFF_MCP_ROOT";
 
 /** The file extensions this server's writes actually are: an export is one of these, nothing else. */
-export const WRITE_EXTENSIONS = ["pdf", "xlsx", "docx", "html", "csv", "dxf", "json"];
+export const WRITE_EXTENSIONS = ["pdf", "xlsx", "docx", "html", "csv", "dxf", "json", "zip"];
 
 /** Why `p` cannot be a write target on extension grounds, or null. */
 export function writeExtensionViolation(p) {
@@ -39,7 +39,7 @@ export function writeExtensionViolation(p) {
   return `${p}: this server writes plan and export files, so the file name must end in one of ` +
     WRITE_EXTENSIONS.map((e) => `.${e}`).join(" ") +
     (ext ? ` (it ends in ".${ext}")` : " (it has no extension)") +
-    ". A script or config file is not something an export tool should lay down.";
+    ". A shell, launchd or config file name is not something an export tool should lay down.";
 }
 export class ForbiddenPath extends Error {}
 
@@ -320,7 +320,6 @@ export async function assertAllowed(p, env = process.env) {
   }
   const unique = (list) => list.filter((f, i, a) => a.findIndex((x) => fold(x) === fold(f)) === i);
   const root = configuredRoot(env);
-  let rootPhys = null;
   let roots = [];
   if (root) {
     roots = unique([root, await realTarget(root)]);
@@ -329,28 +328,16 @@ export async function assertAllowed(p, env = process.env) {
       `${ROOT_ENV} (${root}) holds the whole home folder (${held}), so it would widen what this server may touch ` +
       "instead of narrowing it. Point it at one folder inside your files — the job folder itself — not the home " +
       "folder or anything above it.");
-    // a root whose physical path sits at or inside the target of a symlinked dot-entry (~/.local ->
-    // ~/dotfiles/local, root ~/.local/share/app) is the person's choice too: the entry's own parts are chosen
-    rootPhys = await physicalPath(root);
-    let viaDotEntry = false;
-    for (const h of homes) {
-      if (viaDotEntry) break;
-      try {
-        for (const e of await readdir(h, { withFileTypes: true })) {
-          if (!e.name.startsWith(".") || !e.isSymbolicLink()) continue;
-          if (funder(rootPhys, await physicalPath(path.join(h, e.name)))) { viaDotEntry = true; break; }
-        }
-      } catch { /* home not readable here */ }
-    }
+    // a root may only narrow: the one hidden ground it may sit in is ~/.local/share
     for (const rf of roots) {
       for (const h of homes) {
         if (!funder(rf, h)) continue;
         const rel = path.relative(fold(h), fold(rf));
         const localShare = rel === ".local/share" || rel.startsWith(".local/share" + path.sep);
-        if (!localShare && !viaDotEntry && rel.split(path.sep).some((c) => c.startsWith("."))) throw new ForbiddenPath(
+        if (!localShare && rel.split(path.sep).some((c) => c.startsWith("."))) throw new ForbiddenPath(
           `${ROOT_ENV} (${root}) sits in a hidden folder of its own (~/${rel}), which would lift the rule the person ` +
           "is opting into: hidden folders hold startup files, credentials and app state. Point it at an open folder, " +
-          "at one under ~/.local/share, or inside a symlinked dot-entry's target.");
+          "at one under ~/.local/share.");
       }
     }
     // realpath has spoken for what exists; only case folds in the as-typed tails, so a spelling the filesystem
@@ -378,7 +365,7 @@ export async function assertAllowed(p, env = process.env) {
       `${f} is a shell or session startup file under a home folder, which this server never reads or writes, whatever ` +
       "root is set and however it is spelled (its symlink target or a hard link counts as the same file): writing one " +
       "is how injected text becomes code that runs at the next sign-in.");
-    const hit = guard.dirs.find((d) => funder(f, d.dir) && !(rootPhys && funder(rootPhys, d.dir)));   // a root inside a symlinked dot-entry opens that entry's own ground
+    const hit = guard.dirs.find((d) => funder(f, d.dir));
     if (hit) throw new ForbiddenPath(
       `${f} is in ${hit.label} (${hit.dir}), which this server never reads or writes wherever it physically sits: ` +
       `a file placed there runs at the next sign-in, which is how injected text becomes code. ${optIn(!!root)}`);

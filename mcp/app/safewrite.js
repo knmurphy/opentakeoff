@@ -25,7 +25,9 @@ export class UnsafeWrite extends Error {}
 
 export const OVERWRITE_DESC = "Replace the file at save_to even when it is not an OpenTakeoff export. Off by default: " +
   "re-saving over an earlier export of your own already overwrites without this, so you only need it to deliberately " +
-  "replace an unrelated file. It never lifts the file-access rule: hidden and startup folders under the home folder stay refused.";
+  "replace an unrelated file. It never lifts the file-access rule: hidden and startup folders under the home folder " +
+  "stay refused, and the file must still be a plan or export type (.pdf .xlsx .docx .html .csv .dxf .json .zip) " +
+  "matching what is being saved.";
 
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 

@@ -110,14 +110,14 @@ tools are listed and `list_kentucky_tools` says how to sign in.
   or the OS names, for spellings the filesystem folds together (case, long s, Kelvin k, ligatures), however
   the path is spelled, and whatever `overwrite` says. Job folders anywhere else, including iCloud and
   OneDrive, work as before, and the server's own state folder is off-limits to tool paths. A write must also
-  end in a plan or export extension — `.pdf .xlsx .docx .html .csv .dxf .json` — matching the format being
-  saved, so no script or config file is ever laid down. Set `OPENTAKEOFF_MCP_ROOT` — both Claude Desktop
-  bundles ask for it as "File access root" (the release `.mcpb` and the app's one-click Connect Claude
-  Desktop bundle) — and every read and write stays inside that one folder after symlinks are resolved. The
-  root only narrows: the home rule still applies below it (the root's own parts are your choice — a root like
-  `~/.local/share/jobs`, or inside a symlinked dot-entry's target), and a root holding a whole home folder or
-  sitting in a hidden one is refused — except at or under `~/.local/share`, whose systemd user and D-Bus
-  service folders are still refused.
+  end in a plan or export extension — `.pdf .xlsx .docx .html .csv .dxf .json .zip` (a multi-sheet DXF set
+  arrives as a zip) — matching the format being saved, so no shell, launchd or config file name is ever laid
+  down. Set `OPENTAKEOFF_MCP_ROOT` — both Claude Desktop bundles ask for it as "File access root" (the
+  release `.mcpb` and the app's one-click Connect Claude Desktop bundle) — and every read and write stays
+  inside that one folder after symlinks are resolved. The root only narrows: the home rule still applies
+  below it (the root's own parts are your choice — a root like
+  `~/.local/share/jobs`), and a root holding a whole home folder or sitting in a hidden one is refused —
+  except at or under `~/.local/share`, whose systemd user and D-Bus service folders are still refused.
 
   Known gaps, on purpose or unverified: reads are not extension-checked, so a script another program runs can
   still be read (the write side of that class is closed by the extension rule); a hard link to a hidden file

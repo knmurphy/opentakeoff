@@ -356,8 +356,8 @@ export async function runOs(name, args, ctx) {
     if (!data.download_path || data.nothing_to_export) return res;     // an empty export is not saved as a deliverable
     const want = path.extname(String(p)).slice(1).toLowerCase();       // the name must match what is being saved
     const got = path.extname(String(data.filename || "")).slice(1).toLowerCase();
-    if (got && got !== want) return ctx.fail(
-      `${p} ends in ${want ? `.${want}` : "no extension"}, but this export is "${data.filename}" — a .${got} file. Save it with its own extension.`);
+    if (got && got !== want) return { is_error: true, error:
+      `${p} ends in ${want ? `.${want}` : "no extension"}, but this export is "${data.filename}" — a .${got} file. Save it with its own extension.` };
     const bytes = await ctx.client.download(data.download_path);
     const saved = await ctx.save(p, bytes, a.overwrite === true);
     return { ...res, json: { ...data, path: saved.path, saved_to: saved.path, bytes: saved.bytes } };
